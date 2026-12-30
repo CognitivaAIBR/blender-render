@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>previs — aceno-praia</title>
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  #wrap { position: relative; width: 1920px; height: 1080px; }
+  canvas { display: block; }
+  .hud { position: absolute; font: 600 34px/1.2 "DejaVu Sans Mono", monospace; color: #fff;
+         text-shadow: 0 0 6px #000, 0 0 2px #000; }
+  #tc { left: 28px; top: 22px; }
+  #phase { right: 28px; top: 22px; text-align: right; font-size: 28px; }
+  #oi { right: 230px; top: 260px; text-align: right; font-size: 120px; color: #ffe100; display: none; }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  #bar { position: absolute; left: 28px; right: 28px; bottom: 26px; height: 10px; background: rgba(0,0,0,.45); }
+  #bar i { position: absolute; top: -6px; width: 3px; height: 22px; background: #ffe100; }
+  #head { position: absolute; top: -10px; width: 6px; height: 30px; background: #fff; }
+  #note { left: 28px; bottom: 50px; font-size: 22px; opacity: .85; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="flash"></div>
+  <div class="hud" id="tc"></div>
+  <div class="hud" id="phase"></div>
+  <div class="hud" id="oi">"Oi!"</div>
+  <div class="hud" id="note">PREVIS · blocos · laranja = pessoa 1,76 m · cinza = areia · azul = mar (12 m)</div>
+  <div id="bar"><div id="head"></div></div>
+</div>
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+
+const W = 1920, H = 1080;
+const [cam, anim] = await Promise.all([
+  fetch('../camera.json').then(r => r.json()),
+  fetch('anim.json').then(r => r.json()),
+]);
+const FPS = cam.fps, N = cam.frames;
+const D = Math.PI / 180;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+document.getElementById('wrap').prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#cfe3f2');
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a8070', 1.6));
+const sun = new THREE.DirectionalLight('#fff1dc', 1.6);
+sun.position.set(-6, 8, -10); // Y-up: atras (mar) e a esquerda do quadro, sol baixo
+scene.add(sun);
+const fill = new THREE.DirectionalLight('#ffffff', 0.8);
+fill.position.set(2, 3, 6);
+scene.add(fill);
+
+// Tudo dentro de "world" usa coordenadas do Blender (Z para cima); -90 graus em X converte para Y-up.
+const world = new THREE.Group();
+world.rotation.x = -Math.PI / 2;
+scene.add(world);
+
+const mat = c => new THREE.MeshLambertMaterial({ color: c });
+function box(parent, sx, sy, sz, x, y, z, color) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat(color));
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+function joint(parent, r = 0.035) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat('#5a2a00'));
+  parent.add(m);
+  return m;
+}
+
+// Cenario
+box(world, 400, 62, 0.02, 0, -19, -0.01, '#9c9c9c');       // areia: y -50 .. 12
+box(world, 6000, 1988, 0.02, 0, 1006, -0.012, '#2f6fb5'); // mar: y 12 .. 2000
+box(world, 6000, 2, 4, 0, 2000, 2, '#16365c');             // linha do horizonte
+box(world, 400, 0.3, 0.03, 0, 12, 0.0, '#e8f2ff');         // linha d'agua (12 m)
+
+// Pessoa (medidas do rig em anim.json)
+const R = anim.rig;
+const ORG = '#ff7a1a', ORG2 = '#ffa04d', ORG3 = '#e2600a';
+const root = new THREE.Group(); world.add(root);
+box(root, 0.15, 0.17, R.hip_z, -0.10, 0, R.hip_z / 2, ORG3); // perna direita
+box(root, 0.15, 0.17, R.hip_z, 0.10, 0, R.hip_z / 2, ORG3);  // perna esquerda
+const chest = new THREE.Group(); root.add(chest);
+box(chest, 0.36, 0.22, 0.54, 0, 0, 0.93 + 0.27, ORG);         // tronco 0,93 -> 1,47
+box(chest, 0.11, 0.11, 0.10, 0, 0, 1.485, ORG2);              // pescoco
+
+const head = new THREE.Group(); head.position.set(...R.head_pivot); chest.add(head);
+const hz = (R.chin_z + R.head_top_z) / 2 - R.head_pivot[2];
+box(head, 0.16, 0.20, R.head_top_z - R.chin_z, 0, 0, hz, ORG);   // cabeca 1,53 -> 1,76
+box(head, 0.035, 0.04, 0.05, 0, -0.115, hz - 0.01, ORG3);       // nariz (mostra a direcao)
+box(head, 0.10, 0.01, 0.012, 0, -0.101, hz - 0.06, '#5a2a00');  // boca
+
+function arm(pivot, side, c1, c2, c3) {
+  const sh = new THREE.Group(); sh.position.set(...pivot); chest.add(sh); joint(sh, 0.05);
+  box(sh, 0.10, 0.10, R.upper_arm_len, 0, 0, -R.upper_arm_len / 2, c1);
+  const el = new THREE.Group(); el.position.set(0, 0, -R.upper_arm_len); sh.add(el); joint(el, 0.045);
+  box(el, 0.085, 0.085, R.forearm_len, 0, 0, -R.forearm_len / 2, c2);
+  const wr = new THREE.Group(); wr.position.set(0, 0, -R.forearm_len); el.add(wr); joint(wr, 0.035);
+  box(wr, 0.09, 0.03, R.hand_len, 0, 0, -R.hand_len / 2, c3); // palma no plano XZ (voltada para a camera)
+  return { sh, el, wr };
+}
+const armR = arm(R.shoulder_r_pivot, -1, ORG2, ORG, ORG3);
+const armL = arm(R.shoulder_l_pivot, 1, ORG2, ORG, ORG3);
+armL.sh.rotation.set(0, -6 * D, 0, 'ZYX');
+armL.el.rotation.set(0, -4 * D, 0, 'ZYX');
+
+// Blender Euler XYZ (R = Rz*Ry*Rx) == Three Euler 'ZYX'
+const setRot = (obj, deg) => obj.rotation.set(deg[0] * D, deg[1] * D, deg[2] * D, 'ZYX');
+
+// Camera
+const camera = new THREE.PerspectiveCamera(30, W / H, 0.05, 6000);
+camera.filmGauge = cam.sensor_mm;
+const toY = v => new THREE.Vector3(v[0], v[2], -v[1]);
+const ease = (u, e) => e === 'in' ? u * u : e === 'inout' ? u * u * (3 - 2 * u) : u;
+function camAt(f) {
+  const K = cam.keys;
+  if (f <= K[0].f) return K[0];
+  for (let i = 1; i < K.length; i++) {
+    if (f <= K[i].f) {
+      const a = K[i - 1], b = K[i];
+      const u = ease((f - a.f) / (b.f - a.f), b.ease);
+      const L = (p, q) => p.map((v, j) => v + (q[j] - v) * u);
+      return { pos: L(a.pos, b.pos), target: L(a.target, b.target),
+               lens_mm: (a.lens_mm ?? cam.lens_mm) + ((b.lens_mm ?? cam.lens_mm) - (a.lens_mm ?? cam.lens_mm)) * u };
+    }
+  }
+  return K[K.length - 1];
+}
+
+// HUD
+const PH = [
+  [0, 47, 'parado · respira'], [48, 67, 'braco sobe (0,8 s)'], [68, 71, 'mao estabiliza'],
+  [72, 167, 'aceno · 4 ciclos ±25°'], [168, 203, 'braco desce (1,5 s)'], [204, 239, 'parado · dolly 20 cm (ease-in)'],
+];
+const bar = document.getElementById('bar');
+for (const m of [48, 72, 168, 204]) { const i = document.createElement('i'); i.style.left = (m / (N - 1) * 100) + '%'; bar.appendChild(i); }
+const $ = id => document.getElementById(id);
+
+window.setFrame = f => {
+  const k = anim.keyframes[f];
+  chest.position.z = k.chest_lift_m;
+  setRot(armR.sh, k.shoulder_r);
+  setRot(armR.el, k.elbow_r);
+  setRot(armR.wr, k.wrist_r);
+  setRot(head, k.head);
+  const c = camAt(f);
+  camera.setFocalLength(c.lens_mm);
+  camera.position.copy(toY(c.pos));
+  camera.up.set(0, 1, 0);
+  camera.lookAt(toY(c.target));
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+
+  const s = (f / FPS).toFixed(2).replace('.', ',');
+  $('tc').textContent = `Q ${String(f).padStart(3, '0')}/${N - 1}  ·  ${s} s`;
+  $('phase').textContent = (PH.find(p => f >= p[0] && f <= p[1]) || ['', '', ''])[2] + `\ncam y ${c.pos[1].toFixed(3).replace('.', ',')}`;
+  $('phase').style.whiteSpace = 'pre';
+  $('oi').style.display = (f >= 72 && f <= 81) ? 'block' : 'none';
+  $('flash').style.opacity = f >= 72 && f <= 75 ? String(0.45 * (1 - (f - 72) / 4)) : '0';
+  $('head').style.left = `calc(${f / (N - 1) * 100}% - 3px)`;
+  return true;
+};
+
+window.setFrame(0);
+window.previsReady = true;
+if (!location.search.includes('render')) {
+  let f = 0, last = 0;
+  const loop = t => { if (t - last >= 1000 / FPS) { last = t; window.setFrame(f); f = (f + 1) % N; } requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

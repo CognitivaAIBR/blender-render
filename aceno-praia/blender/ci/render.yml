@@ -1,0 +1,221 @@
+# Copiar para .github/workflows/render.yml do repo CognitivaAIBR/blender-render.
+# Layout do repo: <project>/ = mesmo conteudo da pasta do projeto (camera.json, estilo.md, previs/anim.json, blender/...).
+# Runner ubuntu-latest (4 vCPU, 16 GB, sem GPU) -> Cycles CPU + OpenImageDenoise.
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Pasta do projeto no repo (ex.: aceno-praia)"
+        required: true
+        default: "aceno-praia"
+      mode:
+        description: "ficha | still | low | final"
+        required: true
+        type: choice
+        options: [ficha, still, low, final]
+        default: still
+      frames:
+        description: "Quadros no indice do camera.json (0-239): 'A-B' ou 'N' (ignorado em ficha)"
+        required: true
+        default: "108"
+      chunks:
+        description: "Nr de jobs paralelos (1-20)"
+        required: true
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ inputs.project }}-${{ inputs.mode }}
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: "5.3.1"
+  BLENDER_SHA256: "32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe"
+  BLENDER_URL: "https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ inputs.project }}
+      - id: plan
+        name: Calcular a matrix de quadros
+        env:
+          PROJECT: ${{ inputs.project }}
+          MODE: ${{ inputs.mode }}
+          FRAMES: ${{ inputs.frames }}
+          CHUNKS: ${{ inputs.chunks }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, sys
+          project, mode = os.environ["PROJECT"], os.environ["MODE"]
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", project) or not os.path.isdir(project):
+              sys.exit("projeto invalido ou inexistente: %r" % project)
+          if mode == "ficha":
+              print("matrix=" + json.dumps({"include": [{"idx": 0, "range": "ficha"}]}))
+              sys.exit(0)
+          cam = json.load(open(os.path.join(project, "camera.json")))
+          last = int(cam["frames"]) - 1
+          spec = os.environ["FRAMES"].strip()
+          m = re.fullmatch(r"(\d+)(?:-(\d+))?", spec)
+          if not m:
+              sys.exit("frames invalido: %r (use A-B ou N)" % spec)
+          a = int(m.group(1)); b = int(m.group(2) or a)
+          if a > b or b > last:
+              sys.exit("frames %s fora de 0-%d (indice do camera.json comeca em 0)" % (spec, last))
+          n = b - a + 1
+          k = max(1, min(int(os.environ["CHUNKS"] or 1), n, 20))
+          base, extra = divmod(n, k)
+          inc, start = [], a
+          for i in range(k):
+              size = base + (1 if i < extra else 0)
+              inc.append({"idx": i, "range": "%d-%d" % (start, start + size - 1)})
+              start += size
+          print("matrix=" + json.dumps({"include": inc}))
+          PY
+          cat "$GITHUB_OUTPUT"
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      PROJECT: ${{ inputs.project }}
+      MODE: ${{ inputs.mode }}
+      RANGE: ${{ matrix.range }}
+      IDX: ${{ matrix.idx }}
+      ASSETS_DIR: /home/runner/assets-cache
+      BLENDER_DIR: /home/runner/blender-bin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ inputs.project }}
+
+      - name: Bibliotecas de sistema do Blender (headless)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 libice6 >/dev/null
+
+      - name: Cache do Blender
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLENDER_DIR }}
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64-v1
+
+      - name: Baixar Blender (sha256 fixo)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$BLENDER_DIR"
+          curl -fL --retry 3 -o /tmp/blender.tar.xz "$BLENDER_URL"
+          echo "$BLENDER_SHA256  /tmp/blender.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/blender.tar.xz -C "$BLENDER_DIR" --strip-components=1
+          rm /tmp/blender.tar.xz
+
+      - name: Cache dos assets (HDRI, MPFB, packs CC0)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ASSETS_DIR }}
+          key: assets-${{ hashFiles(format('{0}/blender/fetch_assets.sh', inputs.project)) }}
+
+      - name: Baixar/verificar assets
+        run: bash "$PROJECT/blender/fetch_assets.sh"
+
+      - name: Instalar MPFB 2.0.18 (extensao)
+        run: |
+          B="$BLENDER_DIR/blender"
+          "$B" --version | head -1
+          "$B" -b --command extension install-file -r user_default -e "$ASSETS_DIR/add-on-mpfb-v2.0.18.zip" \
+            || "$B" -b --python-exit-code 1 --python-expr "import bpy; bpy.ops.extensions.package_install_files(repo='user_default', filepath='$ASSETS_DIR/add-on-mpfb-v2.0.18.zip', enable_on_install=True); bpy.ops.wm.save_userpref()"
+          "$B" -b --python-exit-code 1 --python-expr "import addon_utils, sys; m=[x.__name__ for x in addon_utils.modules(refresh=True) if x.__name__.endswith('mpfb')]; print('MPFB:', m); sys.exit(0 if m else 1)"
+
+      - name: Render
+        run: |
+          set -o pipefail
+          B="$BLENDER_DIR/blender"
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          if [ "$MODE" = "ficha" ]; then
+            "$B" -b --python-exit-code 1 -P "$PROJECT/blender/fichas/pessoa.py" -- --out "$OUT" 2>&1 | tee "$OUT/log_${MODE}_${IDX}.txt"
+          else
+            "$B" -b --python-exit-code 1 -P "$PROJECT/blender/scene.py" -- --preset "$MODE" --frames "$RANGE" --out "$OUT" 2>&1 | tee "$OUT/log_${MODE}_${IDX}.txt"
+          fi
+          ls -la "$OUT"
+
+      - name: Enviar quadros do chunk
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ inputs.mode }}-${{ matrix.idx }}
+          path: out/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: warn
+
+  assemble:
+    needs: [prepare, render]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-${{ inputs.mode }}-*
+          merge-multiple: true
+          path: frames
+
+      - name: ffmpeg
+        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
+
+      - name: Juntar em MP4 (H.264, yuv420p, 24 fps, CRF 16)
+        run: |
+          set -euo pipefail
+          mkdir -p dist/logs
+          cp frames/log_*.txt dist/logs/ 2>/dev/null || true
+          ENC="-c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -r 24 -movflags +faststart"
+          if [ "$MODE" = "ficha" ]; then
+            ffmpeg -y -loglevel error -loop 1 -t 1 -framerate 24 -i frames/ficha_pessoa.png $ENC "dist/render-ficha.mp4"
+            cp frames/ficha_*.png dist/
+          else
+            ls frames/[0-9][0-9][0-9][0-9][0-9].png | sort > list.txt
+            N=$(wc -l < list.txt); FIRST=$(basename "$(head -1 list.txt)" .png); LAST=$(basename "$(tail -1 list.txt)" .png)
+            EXPECT=$((10#$LAST - 10#$FIRST + 1))
+            echo "quadros: $N ($FIRST-$LAST)"
+            [ "$N" -eq "$EXPECT" ] || echo "::warning::faltam quadros: $N de $EXPECT entre $FIRST e $LAST"
+            if [ "$N" -eq 1 ]; then
+              ffmpeg -y -loglevel error -loop 1 -t 1 -framerate 24 -i "frames/$FIRST.png" $ENC "dist/render-$MODE.mp4"
+            else
+              ffmpeg -y -loglevel error -framerate 24 -start_number $((10#$FIRST)) -i frames/%05d.png -frames:v "$N" $ENC "dist/render-$MODE.mp4"
+            fi
+            if [ "$MODE" = "still" ]; then cp frames/[0-9]*.png dist/; fi
+          fi
+          ffprobe -v error -show_entries stream=width,height,r_frame_rate,nb_frames,pix_fmt -of compact dist/*.mp4
+          {
+            echo "### render-$MODE"
+            echo '```'
+            ls -la dist
+            grep -h "^FRAME\|^FICHA\|montagem\|altura MPFB\|boca:\|AVISO" frames/log_*.txt | head -100 || true
+            grep -h "^FRAME" frames/log_*.txt | awk '{s+=$3; n++} END {if (n) printf "media por quadro: %.1f s em %d quadros\n", s/n, n}' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-${{ inputs.mode }}
+          path: dist/
+          retention-days: 14
+          compression-level: 0

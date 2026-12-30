@@ -1,0 +1,17 @@
+{
+  "fps": 24,
+  "frames": 240,
+  "units": "m",
+  "up": "Z",
+  "lens_mm": 50,
+  "sensor_mm": 36,
+  "sensor_fit": "horizontal",
+  "fstop": 2.8,
+  "resolution": [1920, 1080],
+  "keys": [
+    { "f": 0,   "pos": [0, -3.00, 1.40], "target": [0, 0, 1.45], "lens_mm": 50, "focus_m": 3.0 },
+    { "f": 204, "pos": [0, -3.00, 1.40], "target": [0, 0, 1.45], "lens_mm": 50, "focus_m": 3.0 },
+    { "f": 239, "pos": [0, -2.80, 1.40], "target": [0, 0, 1.45], "lens_mm": 50, "focus_m": 2.8, "ease": "in" }
+  ],
+  "_doc": "Fonte unica de camera (previs Three.js e Blender leem este arquivo). Metros, Z para cima, pessoa na origem olhando para -Y. Interpolacao por quadro entre chaves vizinhas; o campo 'ease' de uma chave vale para o trecho que TERMINA nela: ausente = linear, 'in' = u^2, 'inout' = 3u^2 - 2u^3 (u = (f - f0)/(f1 - f0)). Quadros 0-204 parados; 204-239 dolly reto de y -3,00 para -2,80 com ease-in. focus_m acompanha a distancia ate a pessoa (plano y = 0). sensor_fit horizontal = 36 mm na largura (igual ao filmGauge do Three.js e ao sensor_fit AUTO do Blender em 16:9)."
+}
