@@ -68,7 +68,7 @@ HAIR = {   # estilo.md secao 4
     # escrito depois dava fios de 4 m (+ align/random em m). Barba: so no shader (pedido de 3 dias).
     "scalp": {"count": 12000, "children": 10, "length": 0.022, "diam": 0.00007, "tip": 0.3,
               "normal": 1.0, "align": (0.0, 0.35, -0.45), "random": 0.05, "clump": 0.25,
-              "rough": 0.0012, "rough_end": 0.0025, "melanin": 0.85, "red": 0.30},
+              "rough": 0.0012, "rough_end": 0.0025, "melanin": 0.92, "red": 0.24},   # 0,85 saiu ruivo sob luz (ficha 2)
 }
 HAIR_LEN_K = 4.0   # Blender: hair_length = 4 x |velocidade| (rna_particle: normfac = length / 4)
 
@@ -178,6 +178,51 @@ def _set_point_attr(obj, name, values):
     else:
         a = me.attributes.new(name, "FLOAT", "POINT")
         a.data.foreach_set("value", values)
+
+
+def _pack_uv(obj, values):
+    """Grava valores por vertice em mapas UV extras (M.UV_PACK: nome -> (mapa, componente)).
+    Mapas UV sobrevivem a Mask/Subsurf/Armature e o Cycles sempre os le; o mapa original do MakeHuman
+    continua ativo para textura e render."""
+    me = obj.data
+    orig = me.uv_layers.active_render if hasattr(me.uv_layers, "active_render") else None
+    orig = orig or next((u for u in me.uv_layers if u.active_render), None) or me.uv_layers.active
+    nl = len(me.loops)
+    vidx = np.empty(nl, dtype=np.int32)
+    me.loops.foreach_get("vertex_index", vidx)
+    layers = {}
+    for key, arr in values.items():
+        layer, comp = M.UV_PACK[key]
+        layers.setdefault(layer, np.zeros((nl, 2), dtype=np.float32))[:, comp] = np.asarray(arr, dtype=np.float32)[vidx]
+    for layer, data in layers.items():
+        uv = me.uv_layers.get(layer) or me.uv_layers.new(name=layer, do_init=False)
+        if uv is None:
+            print("[pessoa] AVISO: sem espaco para o mapa UV", layer, "em", obj.name)
+            continue
+        uv.data.foreach_set("uv", data.ravel())
+    if orig is not None:
+        orig.active_render = True
+        me.uv_layers.active = orig
+    print("[pessoa] mapas UV empacotados em %s: %s (render: %s)" %
+          (obj.name, sorted(layers), orig.name if orig else "?"))
+
+
+def _report_packed(obj):
+    """Confere no objeto AVALIADO (apos modificadores) que os dados chegam ao render."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    ev = obj.evaluated_get(dg).data
+    names = [u.name for u in ev.uv_layers]
+    attrs = [a.name for a in ev.attributes if a.name in ("rest_co", "m_beard", "m_scalp")]
+    msg = "[pessoa] avaliado %s: uv=%s attrs=%s" % (obj.name, names, attrs)
+    lay = ev.uv_layers.get("AC_pack2")
+    if lay is not None:
+        a = np.empty(len(lay.data) * 2, dtype=np.float32)
+        lay.data.foreach_get("uv", a)
+        a = a.reshape(-1, 2)
+        msg += " | rest_z %.3f..%.3f, m_beard max %.2f (>0,5 em %d cantos)" % (
+            a[:, 0].min(), a[:, 0].max(), a[:, 1].max(), int((a[:, 1] > 0.5).sum()))
+    print(msg)
 
 
 def _set_vgroup(obj, name, weights):
@@ -331,6 +376,14 @@ def zone_masks(co, lm):
     zh = np.interp(tt, [-0.2, 0.15, 0.5, 0.8, 1.0, 1.2],
                    [Ez + 0.09, Ez + 0.068, Ez + 0.035, Ez - 0.01, Ez - 0.075, Ez - 0.075])
     zh = zh + 0.012 * _smooth(0.03, 0.055, ax) * (tt < 0.4)          # entradas nas temporas
+    # laterais (ficha 2: tempora e lateral acima da orelha saiam carecas): a linha desce na tempora,
+    # forma a costeleta na frente da orelha (ate ~2 cm abaixo do olho), contorna a orelha por cima
+    # (a mascara da orelha recorta) e desce para a nuca
+    zh_side = np.interp(tt, [-0.2, 0.15, 0.30, 0.36, 0.42, 0.68, 0.80, 1.0, 1.2],
+                        [Ez + 0.09, Ez + 0.06, Ez + 0.025, Ez - 0.022, Ez + 0.018, Ez + 0.018,
+                         Ez - 0.02, Ez - 0.075, Ez - 0.075])
+    w_side = _smooth(0.050, 0.068, ax)
+    zh = zh * (1.0 - w_side) + np.minimum(zh, zh_side) * w_side
     scalp = _smooth(zh - 0.004, zh + 0.006, z) * (1.0 - ear) * head * _smooth(Ez - 0.11, Ez - 0.09, z)
     hair_len = (0.28 + 0.72 * _smooth(Ez + 0.045, Ez + 0.085, z)) * (scalp > 0.01)
 
@@ -541,6 +594,9 @@ def build(assets_dir, with_hair=True):
     for k, v in masks.items():
         if k.startswith("m_"):
             _set_point_attr(body, k, v)
+    pack = {"rest_x": co[:, 0], "rest_y": co[:, 1], "rest_z": co[:, 2]}
+    pack.update({k: v for k, v in masks.items() if k.startswith("m_")})
+    _pack_uv(body, pack)
     _set_vgroup(body, "barba", masks["m_beard"])
     _set_vgroup(body, "couro", masks["m_scalp"])
     _set_vgroup(body, "comprimento", masks["hair_len"])
@@ -548,6 +604,7 @@ def build(assets_dir, with_hair=True):
     objs = _human_objects(rig)
     _materials(body, objs, mods, lm)
 
+    _report_packed(body)
     if with_hair:
         hp = HAIR["scalp"]
         _add_hair(body, "CABELO", "couro", "comprimento",
@@ -627,7 +684,9 @@ def _materials(body, objs, mods, lm):
             for i in range(len(o.data.materials)):
                 o.data.materials[i] = cloth
             try:
-                _set_point_attr(o, "rest_co", _rest_coords(o, _find_rig(body)))
+                rc = _rest_coords(o, _find_rig(body))
+                _set_point_attr(o, "rest_co", rc)
+                _pack_uv(o, {"rest_x": rc[:, 0], "rest_y": rc[:, 1], "rest_z": rc[:, 2]})
             except RuntimeError as exc:
                 print("[pessoa] AVISO roupa sem rest_co:", exc)
             # rugas grandes do linho: comprimento de onda 8-15 cm, amplitude 5-15 mm, para fora do corpo

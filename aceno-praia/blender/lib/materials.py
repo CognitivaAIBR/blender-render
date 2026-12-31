@@ -127,6 +127,35 @@ def attr(nt, name, out="Fac"):
     return n.outputs[out]
 
 
+# Dados por vertice empacotados em mapas UV extras (assets/pessoa.py: _pack_uv). Ficha 2: os atributos
+# genericos (rest_co, m_*) nao chegavam ao shader (pele/linho sem variacao nenhuma, barba invisivel);
+# mapas UV passam por qualquer modificador e o Cycles sempre le. Nome -> (mapa UV, componente).
+UV_PACK = {
+    "rest_x": ("AC_pack1", 0), "rest_y": ("AC_pack1", 1),
+    "rest_z": ("AC_pack2", 0), "m_beard": ("AC_pack2", 1),
+    "m_lips": ("AC_pack3", 0), "m_tzone": ("AC_pack3", 1),
+    "m_cheek": ("AC_pack4", 0), "m_flush": ("AC_pack4", 1),
+    "m_crease": ("AC_pack5", 0), "m_scalp": ("AC_pack5", 1),
+    "m_body": ("AC_pack6", 0), "m_forehead": ("AC_pack6", 1),
+}
+
+
+def packed(nt, key):
+    """Valor empacotado (float) lido do mapa UV correspondente."""
+    layer, comp = UV_PACK[key]
+    uvn = nt.nodes.new("ShaderNodeUVMap")
+    uvn.uv_map = layer
+    return sep_xyz(nt, uvn.outputs["UV"])[comp]
+
+
+def rest_pos(nt):
+    """Posicao de repouso (m) a partir dos mapas UV empacotados."""
+    comb = nt.nodes.new("ShaderNodeCombineXYZ")
+    for i, k in enumerate(("rest_x", "rest_y", "rest_z")):
+        setin(nt, comb.inputs[i], packed(nt, k))
+    return comb.outputs[0]
+
+
 def noise(nt, vec, scale, detail=2.0, rough=0.5, out="Fac"):
     n = nt.nodes.new("ShaderNodeTexNoise")
     try:
@@ -204,8 +233,8 @@ def skin(lm, detail_image=None, detail_mean=None):
     m_cheek, m_flush, m_crease, m_scalp, m_body, m_forehead.
     """
     mat, nt, out = new_material("MAT_pele")
-    P = attr(nt, "rest_co", "Vector")
-    m = {k: attr(nt, k) for k in ("m_beard", "m_lips", "m_tzone", "m_cheek", "m_flush",
+    P = rest_pos(nt)
+    m = {k: packed(nt, k) for k in ("m_beard", "m_lips", "m_tzone", "m_cheek", "m_flush",
                                   "m_crease", "m_scalp", "m_body", "m_forehead")}
 
     # --- cor: base x variacao em 3 escalas (5 cm / 1 cm / 2 mm)
@@ -437,7 +466,7 @@ def linen_and_denim(images=None, shirt_only=False):
     """
     images = images or {}
     mat, nt, out = new_material("MAT_linho_jeans")
-    P = attr(nt, "rest_co", "Vector")
+    P = rest_pos(nt)
 
     # mascara camiseta pelo UV: no atlas do male_casualsuit06 a camiseta ocupa a metade de cima
     # (vertices com V >= 0,595) e o jeans a de baixo (V <= 0,558; medido no .obj). A mascara por cor (min RGB) classificava o logo
