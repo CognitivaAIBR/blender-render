@@ -286,7 +286,9 @@ def skin(lm, detail_image=None, detail_mean=None):
     # borda quebrada por ruido. Media total na area: escurece ~20-24 %.
     beard_m = math_(nt, "MULTIPLY", m["m_beard"], math_(nt, "ADD", 0.85, centered(nt, noise(nt, P, 260.0, 2.0), 0.4)))
     beard_m = math_(nt, "MINIMUM", beard_m, 1.0)
-    dark = vmath(nt, "MULTIPLY", col, (0.70, 0.72, 0.79))   # ficha 1: 0,80 quase nao aparecia
+    # calibrado no Blender 5.3.1 (esfera, AgX, SSS ligado): albedo x0,70 escurecia so 8 % na imagem;
+    # x0,48 -> 17 % de luma no display (pedido: 15-25 % visivel). Tom mais frio p/ nao avermelhar no SSS.
+    dark = vmath(nt, "MULTIPLY", col, (0.45, 0.48, 0.58))
     col = mix_rgb(nt, beard_m, col, dark)
     stub = voronoi(nt, P, 650.0, "F1", "Distance", randomness=0.9)
     dots = smooth(nt, stub, 0.20, 0.08)
