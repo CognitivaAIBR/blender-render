@@ -62,13 +62,15 @@ PERSON = {
 }
 
 HAIR = {   # estilo.md secao 4
-    "scalp": {"count": 9000, "children": 12, "length": 0.045, "diam": 0.00007, "tip": 0.3,
-              "normal": 1.0, "align": (0.0, 0.5, -0.6), "random": 0.06, "clump": 0.30,
-              "rough": 0.002, "rough_end": 0.004, "melanin": 0.85, "red": 0.30},
-    "beard": {"count": 12000, "children": 0, "length": 0.0013, "diam": 0.00009, "tip": 0.4,
-              "normal": 1.0, "align": (0.0, 0.0, -0.6), "random": 0.4, "clump": 0.0,
-              "rough": 0.0002, "rough_end": 0.0, "melanin": 0.90, "red": 0.25},
+    # "length" = comprimento REAL do fio no topo (m). "normal"/"align"/"random" sao so a DIRECAO
+    # (espaco do objeto: frente = -Y, tras = +Y, cima = +Z); _add_hair converte em velocidades.
+    # BUG do 1o run: ps.hair_length so grava normal_factor (= comprimento/4); o normal_factor=1,0
+    # escrito depois dava fios de 4 m (+ align/random em m). Barba: so no shader (pedido de 3 dias).
+    "scalp": {"count": 9000, "children": 10, "length": 0.026, "diam": 0.00007, "tip": 0.3,
+              "normal": 1.0, "align": (0.0, 0.35, -0.45), "random": 0.05, "clump": 0.25,
+              "rough": 0.0012, "rough_end": 0.0025, "melanin": 0.85, "red": 0.30},
 }
+HAIR_LEN_K = 4.0   # Blender: hair_length = 4 x |velocidade| (rna_particle: normfac = length / 4)
 
 FACE_KEYS = ["jawOpen", "mouthSmileLeft", "mouthSmileRight", "cheekSquintLeft", "cheekSquintRight",
              "eyeSquintLeft", "eyeSquintRight", "eyeBlinkLeft", "eyeBlinkRight", "browInnerUp",
@@ -403,14 +405,17 @@ def _add_hair(obj, name, vg_density, vg_length, mat, p, seed):
     ps.type = "HAIR"
     ps.use_advanced_hair = True
     ps.count = p["count"]
-    ps.hair_length = p["length"]
-    ps.hair_step = 6
+    ps.hair_step = 5
     ps.emit_from = "FACE"
     ps.use_emit_random = True
     ps.use_even_distribution = True
-    ps.normal_factor = p["normal"]
-    ps.object_align_factor = p["align"]
-    ps.factor_random = p["random"]
+    # direcao nominal no topo da cabeca (normal = +Z) -> escala para o fio do topo medir p["length"]
+    top = Vector((0.0, 0.0, p["normal"])) + Vector(p["align"])
+    k = p["length"] / (HAIR_LEN_K * top.length)
+    ps.normal_factor = p["normal"] * k
+    ps.object_align_factor = tuple(a * k for a in p["align"])
+    ps.factor_random = p["random"] * k
+    ps.tangent_factor = 0.0
     if p["children"]:
         ps.child_type = "INTERPOLATED"
         ps.rendered_child_count = p["children"]
@@ -442,7 +447,49 @@ def _add_hair(obj, name, vg_density, vg_length, mat, p, seed):
     if vg_length:
         psys.vertex_group_length = vg_length
     psys.seed = seed
+    _check_hair_length(obj, md.name, ps, p["length"])
     return psys
+
+
+def _hair_lengths(obj, md_name):
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    ev = obj.evaluated_get(dg)
+    ps = ev.modifiers[md_name].particle_system
+    parts = ps.particles
+    n = len(parts)
+    out = []
+    for i in range(0, n, max(1, n // 400)):
+        hk = parts[i].hair_keys
+        if len(hk) >= 2:
+            out.append((Vector(hk[-1].co) - Vector(hk[0].co)).length)
+    return np.array(out)
+
+
+def _check_hair_length(obj, md_name, ps, target):
+    """Mede o fio gerado (hair_keys) e corrige a escala se a conversao velocidade->comprimento mudar."""
+    try:
+        L = _hair_lengths(obj, md_name)
+        if len(L) < 20:
+            print("[pessoa] AVISO: nao medi o cabelo (%d fios com chaves)" % len(L))
+            return
+        p90 = float(np.percentile(L, 90))
+        print("[pessoa] cabelo medido: mediana %.1f mm, p90 %.1f mm, max %.1f mm (alvo topo %.1f mm)" %
+              (1000 * np.median(L), 1000 * p90, 1000 * L.max(), 1000 * target))
+        r = target / max(p90, 1e-6)
+        if r < 0.7 or r > 1.4:
+            ps.normal_factor *= r
+            ps.object_align_factor = tuple(a * r for a in ps.object_align_factor)
+            ps.factor_random *= r
+            L = _hair_lengths(obj, md_name)
+            print("[pessoa] AVISO: cabelo reescalado x%.3f -> p90 %.1f mm, max %.1f mm" %
+                  (r, 1000 * np.percentile(L, 90), 1000 * L.max()))
+        if L.max() > 0.08:
+            raise RuntimeError("cabelo com fio de %.0f mm (> 80 mm): abortando a ficha" % (1000 * L.max()))
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print("[pessoa] AVISO: medicao do cabelo falhou:", exc)
 
 
 def build(assets_dir, with_hair=True):
@@ -505,9 +552,7 @@ def build(assets_dir, with_hair=True):
         hp = HAIR["scalp"]
         _add_hair(body, "CABELO", "couro", "comprimento",
                   M.hair("MAT_cabelo", hp["melanin"], hp["red"], 0.30, 0.30), hp, seed=11)
-        bp = HAIR["beard"]
-        _add_hair(body, "BARBA", "barba", None,
-                  M.hair("MAT_barba", bp["melanin"], bp["red"], 0.35, 0.30), bp, seed=23)
+        # barba de 3 dias (1,0-1,5 mm) fica no shader da pele (sombra + pontos + bump), sem fios
 
     # mundo: escala para 1,76 m e orientacao canonica
     rig.matrix_world = Matrix.Translation((0, 0, 0)) @ (C.transposed().to_4x4()) @ Matrix.Scale(s, 4)
@@ -540,7 +585,16 @@ def _materials(body, objs, mods, lm):
             continue
         n = o.name.lower()
         mats = [ms.material for ms in o.material_slots if ms.material]
-        if "eyebrow" in n:
+        if "high-poly" in n or n.endswith(".eyes"):
+            # olho proprio: o PROCEDURAL_EYES do MPFB quebra no 5.3 (sockets) e a cornea com
+            # Transmission bloqueia a luz direta (caustics off) -> esclera escura e sem reflexo
+            eye_mat = M.eye()
+            if len(o.data.materials) == 0:
+                o.data.materials.append(eye_mat)
+            for i in range(len(o.data.materials)):
+                o.data.materials[i] = eye_mat
+            print("[pessoa] olho procedural proprio em", o.name)
+        elif "eyebrow" in n:
             for m in mats:
                 M.tint_existing(m, (0.45, 0.40, 0.38), 0.5)
         elif "eyelash" in n:

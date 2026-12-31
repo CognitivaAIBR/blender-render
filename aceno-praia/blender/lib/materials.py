@@ -191,7 +191,7 @@ SKIN = {
     "hair": "#2A1E17",
     "beard": "#1E1712",
     "sss_radius_mm": (3.67, 1.37, 0.68),   # Jensen 2001 skin1
-    "sss_scale": 0.001,                     # se ficar "cera": 0,0006 (estilo.md)
+    "sss_scale": 0.0006,                    # 1a ficha (0,001) leu como cera -> 0,0006 (estilo.md)
     "ior": 1.4,
     "rough": {"face": 0.50, "tzone": 0.34, "lips": 0.35, "body": 0.56},
 }
@@ -212,12 +212,18 @@ def skin(lm, detail_image=None, detail_mean=None):
     n_l = noise(nt, P, 18.0, 2.0, 0.5)
     n_m = noise(nt, P, 95.0, 3.0, 0.55)
     n_s = noise(nt, P, 480.0, 1.0, 0.5)
-    v = math_(nt, "ADD", 1.0, centered(nt, n_l, 0.12))
-    v = math_(nt, "ADD", v, centered(nt, n_m, 0.08))
-    v = math_(nt, "ADD", v, centered(nt, n_s, 0.06))
+    v = math_(nt, "ADD", 1.0, centered(nt, n_l, 0.16))
+    v = math_(nt, "ADD", v, centered(nt, n_m, 0.10))
+    v = math_(nt, "ADD", v, centered(nt, n_s, 0.08))
     base = node(nt, "ShaderNodeRGB")
     base.outputs[0].default_value = srgb_hex(SKIN["base"]) + (1.0,)
     col = vmath(nt, "SCALE", base.outputs[0], scale=v)
+    # variacao de matiz (1a ficha: pele uniforme = cera): manchas avermelhadas (capilares, 3 cm) e
+    # amareladas (1 cm) em lugares diferentes
+    red_m = smooth(nt, noise(nt, P, 30.0, 3.0, 0.6), 0.45, 0.75)
+    col = mix_rgb(nt, math_(nt, "MULTIPLY", red_m, 0.55), col, vmath(nt, "MULTIPLY", col, (1.10, 0.90, 0.88)))
+    yel_m = smooth(nt, noise(nt, vmath(nt, "ADD", P, (3.1, 1.7, 0.4)), 70.0, 2.0, 0.5), 0.5, 0.8)
+    col = mix_rgb(nt, math_(nt, "MULTIPLY", yel_m, 0.4), col, vmath(nt, "MULTIPLY", col, (1.04, 1.02, 0.86)))
 
     # textura pintada do MakeHuman (CC0) so como mapa de detalhe de luminancia (manchas, labio, sardas)
     if detail_image is not None:
@@ -226,14 +232,14 @@ def skin(lm, detail_image=None, detail_mean=None):
         nt.links.new(tex.outputs["Color"], bw.inputs[0])
         ratio = math_(nt, "DIVIDE", bw.outputs[0], max(detail_mean or 0.5, 0.05))
         ratio = math_(nt, "MINIMUM", math_(nt, "MAXIMUM", ratio, 0.6), 1.4)
-        detail = mix_f(nt, 0.45, 1.0, ratio)
+        detail = mix_f(nt, 0.55, 1.0, ratio)
         col = vmath(nt, "SCALE", col, scale=detail)
 
     # rubor (bochecha/nariz/orelha) 15-30 %
     flush = node(nt, "ShaderNodeRGB")
     flush.outputs[0].default_value = srgb_hex(SKIN["flush"]) + (1.0,)
     flush_amt = math_(nt, "MULTIPLY", math_(nt, "MAXIMUM", m["m_flush"], math_(nt, "MULTIPLY", m["m_cheek"], 0.7)),
-                      math_(nt, "ADD", 0.22, centered(nt, n_m, 0.16)))
+                      math_(nt, "ADD", 0.32, centered(nt, n_m, 0.20)))
     col = mix_rgb(nt, flush_amt, col, vmath(nt, "SCALE", flush.outputs[0], scale=v))
     # labios
     lips = node(nt, "ShaderNodeRGB")
@@ -246,11 +252,18 @@ def skin(lm, detail_image=None, detail_mean=None):
     crease = node(nt, "ShaderNodeRGB")
     crease.outputs[0].default_value = srgb_hex(SKIN["crease"]) + (1.0,)
     col = mix_rgb(nt, math_(nt, "MULTIPLY", crease_amt, 0.45), col, crease.outputs[0])
-    # barba de 3 dias: pele 15-25 % mais escura, levemente acinzentada, borda quebrada por ruido
+    # barba de 3 dias (1,0-1,5 mm, SEM fios): pele ~18 % mais escura e acinzentada (fios sob/na
+    # pele vistos em media) + pontos de fio (40/cm2 -> celula 1,5 mm, ponto ~0,2 mm) na cor da barba;
+    # borda quebrada por ruido. Media total na area: escurece ~20-24 %.
     beard_m = math_(nt, "MULTIPLY", m["m_beard"], math_(nt, "ADD", 0.85, centered(nt, noise(nt, P, 260.0, 2.0), 0.4)))
     beard_m = math_(nt, "MINIMUM", beard_m, 1.0)
-    dark = vmath(nt, "MULTIPLY", col, (0.74, 0.76, 0.80))
+    dark = vmath(nt, "MULTIPLY", col, (0.80, 0.81, 0.85))
     col = mix_rgb(nt, beard_m, col, dark)
+    stub = voronoi(nt, P, 650.0, "F1", "Distance", randomness=0.9)
+    dots = smooth(nt, stub, 0.17, 0.07)
+    bcol = node(nt, "ShaderNodeRGB")
+    bcol.outputs[0].default_value = srgb_hex(SKIN["beard"]) + (1.0,)
+    col = mix_rgb(nt, math_(nt, "MULTIPLY", math_(nt, "MULTIPLY", dots, beard_m), 0.65), col, bcol.outputs[0])
     # couro cabeludo sob o cabelo
     hairc = node(nt, "ShaderNodeRGB")
     hairc.outputs[0].default_value = srgb_hex(SKIN["hair"]) + (1.0,)
@@ -262,7 +275,8 @@ def skin(lm, detail_image=None, detail_mean=None):
     rough = mix_f(nt, m["m_tzone"], rough, R["tzone"])
     rough = mix_f(nt, m["m_lips"], rough, R["lips"])
     rough = math_(nt, "ADD", rough, math_(nt, "MULTIPLY", beard_m, 0.05))
-    rough = math_(nt, "ADD", rough, centered(nt, n_m, 0.08), clamp=True)
+    rough = math_(nt, "ADD", rough, centered(nt, n_m, 0.08))
+    rough = math_(nt, "ADD", rough, centered(nt, noise(nt, P, 240.0, 2.0), 0.12), clamp=True)  # quebra do brilho ~4 mm
 
     # --- relevo em 3 escalas
     # media: linhas da testa (periodo 9 mm), so na testa, quebradas por ruido
@@ -274,15 +288,15 @@ def skin(lm, detail_image=None, detail_mean=None):
     nrm = bump(nt, lines, 0.25, 0.00015)
     # fina: micro-relevo ~1,5 mm (losangos da pele) — mais forte no corpo/pescoco que no rosto
     fine = noise(nt, P, 650.0, 4.0, 0.6)
-    nrm = bump(nt, fine, mix_f(nt, m["m_body"], 0.22, 0.32), 0.00008, nrm)
+    nrm = bump(nt, fine, mix_f(nt, m["m_body"], 0.32, 0.40), 0.00010, nrm)
     # poros 0,10-0,30 mm: Voronoi F1 (celula ~0,33 mm), mais fundos na zona T e bochechas
     pore = voronoi(nt, P, 3000.0, "F1", "Distance")
     pore_mask = math_(nt, "ADD", 0.45, math_(nt, "MULTIPLY", math_(nt, "MAXIMUM", m["m_tzone"], m["m_cheek"]), 0.55))
     pore_mask = math_(nt, "MULTIPLY", pore_mask, math_(nt, "SUBTRACT", 1.0, math_(nt, "MULTIPLY", m["m_lips"], 0.9)))
     pore_h = math_(nt, "MULTIPLY", smooth(nt, pore, 0.0, 0.45), pore_mask)
-    nrm = bump(nt, pore_h, 0.35, 0.00004, nrm)
-    # foliculos da barba (0,05 mm)
-    nrm = bump(nt, math_(nt, "MULTIPLY", noise(nt, P, 1500.0, 1.0), beard_m), 0.3, 0.00005, nrm)
+    nrm = bump(nt, pore_h, 0.55, 0.00005, nrm)
+    # pontas dos fios da barba (relevo 0,05 mm nos mesmos pontos da cor)
+    nrm = bump(nt, math_(nt, "MULTIPLY", dots, beard_m), 0.5, 0.00005, nrm)
 
     bsdf = principled(nt, **{
         "Base Color": col, "Roughness": rough, "Normal": nrm,
@@ -321,6 +335,92 @@ def hair(name="MAT_cabelo", melanin=0.85, redness=0.30, rough=0.30, radial=0.30)
     return mat
 
 
+# ---------------------------------------------------------------- olho (malha "high-poly" do MakeHuman)
+
+EYE = {
+    # layout UV do high-poly.obj (conferido no .obj e no procedural_eyes.json do MPFB 2.0.18):
+    # globo interno = disco de raio 0,285 centrado em (0,295; 0,30) [olho esq.] ou (0,705; 0,70) [dir.];
+    # cornea (casca externa) = canto U > 0,85, V < 0,15.
+    "c1": (0.295, 0.30), "c2": (0.705, 0.70), "disc": 0.285,
+    "iris": 0.39,          # raio da iris / raio do disco (IrisToEyeWhiteRelation do MPFB)
+    "pupil": 0.30,         # raio da pupila / raio da iris (~3,6 mm de pupila na luz do dia)
+    "sclera": (0.80, 0.72, 0.64),   # branco levemente quente (albedo linear ~0,73)
+    "iris_major": (0.20, 0.095, 0.035), "iris_minor": (0.075, 0.035, 0.014),
+    "collarette": (0.34, 0.19, 0.07), "limbal": (0.030, 0.020, 0.016),
+    "cornea_ior": 1.376,
+}
+
+
+def eye(name="MAT_olho"):
+    """Esclera quente com veias leves, iris castanha com fibras radiais, colarete e anel limbal;
+    cornea = Transparent + Glossy por Fresnel (IOR 1,376): reflexo especular nitido e a luz direta
+    atravessa (sombra transparente) — Transmission + caustics off deixava o globo no escuro."""
+    E = EYE
+    mat, nt, out = new_material(name)
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    uv = sep_xyz(nt, tc.outputs["UV"])
+    U, V = uv[0], uv[1]
+    outer = math_(nt, "MULTIPLY", math_(nt, "GREATER_THAN", U, 0.85), math_(nt, "LESS_THAN", V, 0.15))
+    s = math_(nt, "GREATER_THAN", math_(nt, "ADD", U, V), 1.0)
+    dx = math_(nt, "SUBTRACT", U, mix_f(nt, s, E["c1"][0], E["c2"][0]))
+    dy = math_(nt, "SUBTRACT", V, mix_f(nt, s, E["c1"][1], E["c2"][1]))
+    d = math_(nt, "SQRT", math_(nt, "ADD", math_(nt, "MULTIPLY", dx, dx), math_(nt, "MULTIPLY", dy, dy)))
+    nd = math_(nt, "DIVIDE", d, E["disc"])                 # 0 = centro da pupila, 1 = fundo do globo
+    r = math_(nt, "DIVIDE", nd, E["iris"])                 # 0..1 dentro da iris
+    dsafe = math_(nt, "MAXIMUM", d, 1e-5)
+    ux, uy = math_(nt, "DIVIDE", dx, dsafe), math_(nt, "DIVIDE", dy, dsafe)
+    comb = nt.nodes.new("ShaderNodeCombineXYZ")
+    setin(nt, comb.inputs[0], math_(nt, "MULTIPLY", ux, 9.0))
+    setin(nt, comb.inputs[1], math_(nt, "MULTIPLY", uy, 9.0))
+    setin(nt, comb.inputs[2], math_(nt, "MULTIPLY", r, 1.2))
+    polar = comb.outputs[0]                                # muda rapido com o angulo, devagar com o raio
+    fib = noise(nt, polar, 4.0, 6.0, 0.65)                 # fibras radiais (estroma)
+    fib2 = noise(nt, polar, 11.0, 3.0, 0.5)
+    crypt = smooth(nt, voronoi(nt, polar, 3.0, "F1", "Distance"), 0.10, 0.30)   # criptas de Fuchs
+
+    # iris
+    icol = mix_rgb(nt, smooth(nt, math_(nt, "ADD", math_(nt, "MULTIPLY", fib, 0.7),
+                                         math_(nt, "MULTIPLY", fib2, 0.3)), 0.35, 0.65),
+                   E["iris_minor"], E["iris_major"])
+    collar = math_(nt, "MULTIPLY", smooth(nt, r, 0.34, 0.44), smooth(nt, r, 0.62, 0.50))
+    icol = mix_rgb(nt, math_(nt, "MULTIPLY", collar, math_(nt, "MULTIPLY", fib, 0.9)), icol, E["collarette"])
+    icol = mix_rgb(nt, math_(nt, "MULTIPLY", math_(nt, "SUBTRACT", 1.0, crypt), 0.45), icol,
+                   vmath(nt, "MULTIPLY", icol, (0.45, 0.45, 0.45)))
+    icol = mix_rgb(nt, smooth(nt, r, 0.80, 1.0), icol, E["limbal"])
+    icol = mix_rgb(nt, smooth(nt, r, E["pupil"] + 0.025, E["pupil"] - 0.01), icol, (0.004, 0.004, 0.004))
+    # esclera: veias finas so na periferia, sombreando para o fundo do globo
+    vein = smooth(nt, noise(nt, vmath(nt, "MULTIPLY", polar, (1.0, 1.0, 6.0)), 6.0, 8.0, 0.7), 0.62, 0.70)
+    vein = math_(nt, "MULTIPLY", vein, smooth(nt, nd, 0.55, 0.85))
+    scol = mix_rgb(nt, math_(nt, "MULTIPLY", vein, 0.35), E["sclera"], (0.55, 0.20, 0.16))
+    scol = mix_rgb(nt, smooth(nt, nd, 0.6, 1.0), scol, vmath(nt, "MULTIPLY", E["sclera"], (0.75, 0.70, 0.68)))
+    in_iris = smooth(nt, r, 1.04, 0.97)
+    base = mix_rgb(nt, in_iris, scol, icol)
+    ibump = math_(nt, "MULTIPLY", math_(nt, "ADD", math_(nt, "MULTIPLY", fib, 0.6), math_(nt, "MULTIPLY", crypt, 0.4)), in_iris)
+    inner = principled(nt, **{"Base Color": base, "Roughness": mix_f(nt, in_iris, 0.35, 0.45),
+                              "Normal": bump(nt, ibump, 0.4, 0.00015),
+                              "Subsurface Weight": mix_f(nt, in_iris, 0.25, 0.0),
+                              "Subsurface Radius": (1.2, 0.5, 0.3), "Subsurface Scale": 0.001,
+                              "Specular IOR Level": 0.3})
+    # cornea / pelicula lacrimal
+    fres = node(nt, "ShaderNodeFresnel", {"IOR": E["cornea_ior"]})
+    glossy = node(nt, "ShaderNodeBsdfGlossy", {"Roughness": 0.015})
+    try:
+        glossy.distribution = "GGX"
+    except TypeError:
+        pass
+    transp = nt.nodes.new("ShaderNodeBsdfTransparent")
+    cornea = nt.nodes.new("ShaderNodeMixShader")
+    setin(nt, cornea.inputs[0], math_(nt, "MULTIPLY", fres.outputs[0], 1.6, clamp=True))
+    nt.links.new(transp.outputs[0], cornea.inputs[1])
+    nt.links.new(glossy.outputs[0], cornea.inputs[2])
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    setin(nt, mix.inputs[0], outer)
+    nt.links.new(inner.outputs[0], mix.inputs[1])
+    nt.links.new(cornea.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+    return mat
+
+
 # ---------------------------------------------------------------- roupa: camiseta de linho + jeans
 
 LINEN = {"color": "#A9C4DB", "rough": (0.80, 0.90), "sheen": 0.4, "weave_m": 0.0006}
@@ -337,13 +437,13 @@ def linen_and_denim(images=None, shirt_only=False):
     mat, nt, out = new_material("MAT_linho_jeans")
     P = attr(nt, "rest_co", "Vector")
 
-    # mascara camiseta
+    # mascara camiseta pelo UV: no atlas do male_casualsuit06 a camiseta ocupa a metade de cima
+    # (vertices com V >= 0,595) e o jeans a de baixo (V <= 0,558; medido no .obj). A mascara por cor (min RGB) classificava o logo
+    # laranja "MAKEHUMAN" como jeans e ele aparecia na frente/costas -> agora a camiseta e 100 % linho.
     if images.get("diffuse") is not None and not shirt_only:
         tex = node(nt, "ShaderNodeTexImage", image=images["diffuse"])
-        sep = nt.nodes.new("ShaderNodeSeparateColor")
-        nt.links.new(tex.outputs["Color"], sep.inputs[0])
-        mn = math_(nt, "MINIMUM", math_(nt, "MINIMUM", sep.outputs[0], sep.outputs[1]), sep.outputs[2])
-        shirt = smooth(nt, mn, 0.30, 0.50)
+        uvn = nt.nodes.new("ShaderNodeTexCoord")
+        shirt = smooth(nt, sep_xyz(nt, uvn.outputs["UV"])[1], 0.570, 0.590)
         denim_col = vmath(nt, "MULTIPLY", tex.outputs["Color"], (0.75, 0.78, 0.85))
     else:
         shirt = value(nt, 1.0)
