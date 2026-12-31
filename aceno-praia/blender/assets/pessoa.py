@@ -51,7 +51,7 @@ PERSON = {
     "eyelashes": "eyelashes01/eyelashes01.mhclo",
     "teeth": "teeth_base/teeth_base.mhclo",
     "tongue": "tongue01/tongue01.mhclo",
-    "hair": "short02/short02.mhclo",              # so como camada de base escura sob os fios
+    "hair": "short02/short02.mhclo",              # carregado (helpers do MPFB), mas fora do render
     "clothes": ["male_casualsuit06/male_casualsuit06.mhclo"],   # camiseta manga curta + jeans
     "skin_detail": "middleage_caucasian_male/middleage_lightskinned_male_diffuse.png",
     "eyes_settings": {   # olho castanho; cornea IOR 1,376, lisa (umidade)
@@ -66,7 +66,7 @@ HAIR = {   # estilo.md secao 4
     # (espaco do objeto: frente = -Y, tras = +Y, cima = +Z); _add_hair converte em velocidades.
     # BUG do 1o run: ps.hair_length so grava normal_factor (= comprimento/4); o normal_factor=1,0
     # escrito depois dava fios de 4 m (+ align/random em m). Barba: so no shader (pedido de 3 dias).
-    "scalp": {"count": 9000, "children": 10, "length": 0.026, "diam": 0.00007, "tip": 0.3,
+    "scalp": {"count": 12000, "children": 10, "length": 0.022, "diam": 0.00007, "tip": 0.3,
               "normal": 1.0, "align": (0.0, 0.35, -0.45), "random": 0.05, "clump": 0.25,
               "rough": 0.0012, "rough_end": 0.0025, "melanin": 0.85, "red": 0.30},
 }
@@ -605,7 +605,10 @@ def _materials(body, objs, mods, lm):
                 M.tint_existing(m, (0.92, 0.88, 0.80), 0.25)
         elif "short02" in n or ".hair" in n or n.endswith("hair"):
             for m in mats:
-                M.tint_existing(m, (0.30, 0.25, 0.22), 0.45)
+                M.tint_existing(m, (0.22, 0.18, 0.16), 0.70)
+            # ficha 1: a malha short02 (~1-2 cm acima do couro, franja baixa) virava capacete e
+            # escondia os fios -> fora do render. Base escura = couro tingido (m_scalp) no shader da pele.
+            o.hide_render = True
         elif "casualsuit" in n or "clothes" in n:
             imgs = {}
             for m in mats:

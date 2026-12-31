@@ -193,7 +193,7 @@ SKIN = {
     "sss_radius_mm": (3.67, 1.37, 0.68),   # Jensen 2001 skin1
     "sss_scale": 0.0006,                    # 1a ficha (0,001) leu como cera -> 0,0006 (estilo.md)
     "ior": 1.4,
-    "rough": {"face": 0.50, "tzone": 0.34, "lips": 0.35, "body": 0.56},
+    "rough": {"face": 0.56, "tzone": 0.42, "lips": 0.38, "body": 0.60},   # ficha 1: brilho de plastico na testa/nariz
 }
 
 
@@ -221,7 +221,7 @@ def skin(lm, detail_image=None, detail_mean=None):
     # variacao de matiz (1a ficha: pele uniforme = cera): manchas avermelhadas (capilares, 3 cm) e
     # amareladas (1 cm) em lugares diferentes
     red_m = smooth(nt, noise(nt, P, 30.0, 3.0, 0.6), 0.45, 0.75)
-    col = mix_rgb(nt, math_(nt, "MULTIPLY", red_m, 0.55), col, vmath(nt, "MULTIPLY", col, (1.10, 0.90, 0.88)))
+    col = mix_rgb(nt, math_(nt, "MULTIPLY", red_m, 0.70), col, vmath(nt, "MULTIPLY", col, (1.12, 0.88, 0.86)))
     yel_m = smooth(nt, noise(nt, vmath(nt, "ADD", P, (3.1, 1.7, 0.4)), 70.0, 2.0, 0.5), 0.5, 0.8)
     col = mix_rgb(nt, math_(nt, "MULTIPLY", yel_m, 0.4), col, vmath(nt, "MULTIPLY", col, (1.04, 1.02, 0.86)))
 
@@ -257,13 +257,13 @@ def skin(lm, detail_image=None, detail_mean=None):
     # borda quebrada por ruido. Media total na area: escurece ~20-24 %.
     beard_m = math_(nt, "MULTIPLY", m["m_beard"], math_(nt, "ADD", 0.85, centered(nt, noise(nt, P, 260.0, 2.0), 0.4)))
     beard_m = math_(nt, "MINIMUM", beard_m, 1.0)
-    dark = vmath(nt, "MULTIPLY", col, (0.80, 0.81, 0.85))
+    dark = vmath(nt, "MULTIPLY", col, (0.70, 0.72, 0.79))   # ficha 1: 0,80 quase nao aparecia
     col = mix_rgb(nt, beard_m, col, dark)
     stub = voronoi(nt, P, 650.0, "F1", "Distance", randomness=0.9)
-    dots = smooth(nt, stub, 0.17, 0.07)
+    dots = smooth(nt, stub, 0.20, 0.08)
     bcol = node(nt, "ShaderNodeRGB")
     bcol.outputs[0].default_value = srgb_hex(SKIN["beard"]) + (1.0,)
-    col = mix_rgb(nt, math_(nt, "MULTIPLY", math_(nt, "MULTIPLY", dots, beard_m), 0.65), col, bcol.outputs[0])
+    col = mix_rgb(nt, math_(nt, "MULTIPLY", math_(nt, "MULTIPLY", dots, beard_m), 0.85), col, bcol.outputs[0])
     # couro cabeludo sob o cabelo
     hairc = node(nt, "ShaderNodeRGB")
     hairc.outputs[0].default_value = srgb_hex(SKIN["hair"]) + (1.0,)
@@ -286,6 +286,8 @@ def skin(lm, detail_image=None, detail_mean=None):
                                     2.0 * math.pi / 0.009))
     lines = math_(nt, "MULTIPLY", lines, math_(nt, "MULTIPLY", m["m_forehead"], noise(nt, P, 25.0, 1.0)))
     nrm = bump(nt, lines, 0.25, 0.00015)
+    # media-fina: ondulacao irregular ~5 mm (quebra o reflexo largo da testa/nariz)
+    nrm = bump(nt, noise(nt, P, 180.0, 3.0, 0.55), 0.30, 0.00025, nrm)
     # fina: micro-relevo ~1,5 mm (losangos da pele) — mais forte no corpo/pescoco que no rosto
     fine = noise(nt, P, 650.0, 4.0, 0.6)
     nrm = bump(nt, fine, mix_f(nt, m["m_body"], 0.32, 0.40), 0.00010, nrm)
@@ -345,8 +347,8 @@ EYE = {
     "iris": 0.39,          # raio da iris / raio do disco (IrisToEyeWhiteRelation do MPFB)
     "pupil": 0.30,         # raio da pupila / raio da iris (~3,6 mm de pupila na luz do dia)
     "sclera": (0.80, 0.72, 0.64),   # branco levemente quente (albedo linear ~0,73)
-    "iris_major": (0.20, 0.095, 0.035), "iris_minor": (0.075, 0.035, 0.014),
-    "collarette": (0.34, 0.19, 0.07), "limbal": (0.030, 0.020, 0.016),
+    "iris_major": (0.12, 0.055, 0.021), "iris_minor": (0.045, 0.021, 0.009),   # ficha 1: iris clara/esverdeada
+    "collarette": (0.22, 0.11, 0.035), "limbal": (0.030, 0.020, 0.016),
     "cornea_ior": 1.376,
 }
 
