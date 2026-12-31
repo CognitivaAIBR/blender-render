@@ -90,7 +90,7 @@ def apply(scene, preset, fps=24, frame_start=0, frame_end=239, color_grade=True)
     except AttributeError:
         pass
     c.pixel_filter_type = "BLACKMAN_HARRIS"
-    c.filter_width = 1.5
+    c.filter_width = 1.2     # still 1 "pessoa mole": 1,5 px (padrao) amacia o rosto de ~65 px; 1,2 ainda sem serrilhado
     try:  # fios como fitas viradas para a camera: bem mais rapido que tubo 3D a 1 mm/px
         scene.cycles_curves.shape = "RIBBONS"
         scene.cycles_curves.subdivisions = 2

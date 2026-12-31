@@ -216,13 +216,13 @@ SKIN = {
     "base": "#C48A69",       # albedo ~0,31, Fitzpatrick III-IV
     "crease": "#8E5A40",     # vincos, palpebra, sob o queixo
     "flush": "#C77A62",      # nariz/orelhas/bochechas, 15-30 %
-    "lips": "#A9604F",       # [decisao do Artista] labio 1 tom mais vermelho/escuro que a base
+    "lips": "#B5675C",       # still 1: #A9604F + vinco escuro lia como "buraco" no sorriso -> rosado mais claro
     "hair": "#2A1E17",
     "beard": "#1E1712",
     "sss_radius_mm": (3.67, 1.37, 0.68),   # Jensen 2001 skin1
     "sss_scale": 0.0006,                    # 1a ficha (0,001) leu como cera -> 0,0006 (estilo.md)
     "ior": 1.4,
-    "rough": {"face": 0.56, "tzone": 0.42, "lips": 0.38, "body": 0.60},   # ficha 1: brilho de plastico na testa/nariz
+    "rough": {"face": 0.56, "tzone": 0.42, "lips": 0.30, "body": 0.60},   # labio umido (still 1: sem brilho)   # ficha 1: brilho de plastico na testa/nariz
 }
 
 
@@ -278,6 +278,8 @@ def skin(lm, detail_image=None, detail_mean=None):
     geo = nt.nodes.new("ShaderNodeNewGeometry")
     cav = smooth(nt, math_(nt, "SUBTRACT", 0.5, geo.outputs["Pointiness"]), 0.0, 0.08)
     crease_amt = math_(nt, "MAXIMUM", m["m_crease"], math_(nt, "MULTIPLY", cav, 0.6))
+    # still 1: a cavidade (pointiness) escurecia a fenda entre os labios -> "buraco" no sorriso
+    crease_amt = math_(nt, "MULTIPLY", crease_amt, math_(nt, "SUBTRACT", 1.0, math_(nt, "MULTIPLY", m["m_lips"], 0.8)))
     crease = node(nt, "ShaderNodeRGB")
     crease.outputs[0].default_value = srgb_hex(SKIN["crease"]) + (1.0,)
     col = mix_rgb(nt, math_(nt, "MULTIPLY", crease_amt, 0.45), col, crease.outputs[0])
@@ -337,7 +339,10 @@ def skin(lm, detail_image=None, detail_mean=None):
         "Subsurface Radius": SKIN["sss_radius_mm"], "Subsurface Scale": SKIN["sss_scale"],
         "Subsurface IOR": SKIN["ior"], "Subsurface Anisotropy": 0.8,
         "Specular IOR Level": 0.5,
-        "Sheen Weight": 0.08, "Sheen Roughness": 0.35,   # penugem: so aparece no contraluz
+        "Sheen Weight": 0.18, "Sheen Roughness": 0.35,   # penugem: acende o contorno no contraluz
+        # oleosidade/umidade: camada fina que da o brilho rasante do contorno e do labio (still 1: pele fosca, sem borda)
+        "Coat Weight": mix_f(nt, m["m_lips"], 0.08, 0.35), "Coat Roughness": mix_f(nt, m["m_lips"], 0.38, 0.22),
+        "Coat IOR": 1.45,
     })
     for meth in ("RANDOM_WALK_SKIN", "RANDOM_WALK"):
         try:
@@ -456,7 +461,7 @@ def eye(name="MAT_olho"):
 
 # ---------------------------------------------------------------- roupa: camiseta de linho + jeans
 
-LINEN = {"color": "#A9C4DB", "rough": (0.80, 0.90), "sheen": 0.4, "weave_m": 0.0006}
+LINEN = {"color": "#A9C4DB", "rough": (0.80, 0.90), "sheen": 0.7, "weave_m": 0.0006}   # sheen 0,4 -> 0,7: fibra acende no contraluz
 
 
 def linen_and_denim(images=None, shirt_only=False):
@@ -486,7 +491,13 @@ def linen_and_denim(images=None, shirt_only=False):
     slub_a = noise(nt, vmath(nt, "MULTIPLY", P, (250.0, 250.0, 40.0)), 1.0, 2.0)
     slub_b = noise(nt, vmath(nt, "MULTIPLY", P, (40.0, 40.0, 250.0)), 1.0, 2.0)
     slub = math_(nt, "MULTIPLY", math_(nt, "ADD", slub_a, slub_b), 0.5)
-    v = math_(nt, "ADD", 1.0, centered(nt, slub, 0.08))
+    # still 1: "camiseta lisa demais, trama invisivel". Fios grossos do linho (slub) como riscos de
+    # 3-4 mm x 3-6 cm nas duas direcoes da trama -> legiveis a 1,1 mm/px sem moire
+    streak_v = smooth(nt, noise(nt, vmath(nt, "MULTIPLY", P, (320.0, 320.0, 22.0)), 1.0, 2.0), 0.58, 0.72)
+    streak_h = smooth(nt, noise(nt, vmath(nt, "MULTIPLY", P, (22.0, 22.0, 320.0)), 1.0, 2.0), 0.60, 0.74)
+    streak = math_(nt, "MAXIMUM", streak_v, streak_h)
+    v = math_(nt, "ADD", 1.0, centered(nt, slub, 0.10))
+    v = math_(nt, "SUBTRACT", v, math_(nt, "MULTIPLY", streak, 0.07))
     v = math_(nt, "ADD", v, centered(nt, noise(nt, P, 12.0, 2.0), 0.06))   # desbotado/umidade em manchas grandes
     lc = node(nt, "ShaderNodeRGB")
     lc.outputs[0].default_value = srgb_hex(LINEN["color"]) + (1.0,)
@@ -501,7 +512,14 @@ def linen_and_denim(images=None, shirt_only=False):
                   math_(nt, "SINE", math_(nt, "MULTIPLY", math_(nt, "ADD", xyz[0], xyz[1]), k)),
                   math_(nt, "SINE", math_(nt, "MULTIPLY", xyz[2], k)))
     nrm = bump(nt, weave, 0.04, 0.00005, nrm)
-    nrm = bump(nt, slub, 0.15, 0.0002, nrm)
+    nrm = bump(nt, slub, 0.25, 0.0003, nrm)
+    nrm = bump(nt, streak, 0.35, 0.0003, nrm)
+    # amassado tipico do linho: vincos finos de 1-2 cm (Voronoi F2-F1 = linhas de quebra)
+    # (1o teste local: 0,35 lia como couro rachado -> mais distorcido e fraco)
+    Pd = vmath(nt, "ADD", P, vmath(nt, "SCALE", noise(nt, P, 14.0, 3.0, 0.6, out="Color"), scale=0.03))
+    crk = voronoi(nt, Pd, 45.0, "DISTANCE_TO_EDGE", "Distance")
+    crk = math_(nt, "MULTIPLY", smooth(nt, crk, 0.0, 0.10), smooth(nt, noise(nt, P, 9.0, 2.0), 0.35, 0.65))
+    nrm = bump(nt, crk, 0.18, 0.0008, nrm)
     linen = principled(nt, **{"Base Color": lin_col, "Roughness": lin_rough, "Normal": nrm,
                               "Sheen Weight": LINEN["sheen"], "Sheen Roughness": 0.5,
                               "Specular IOR Level": 0.3})

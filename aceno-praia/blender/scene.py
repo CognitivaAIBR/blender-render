@@ -63,7 +63,28 @@ def build_scene(args):
                          (anim["frames"], anim["fps"], cam["frames"], cam["fps"]))
     pessoa.animate(person, anim, lambda f: Vector(camera_io.sample(cam, f)["pos"]), fps=cam["fps"])
     pessoa.animate_face(person, n_frames=int(cam["frames"]))
+    beach.build_rim(scene, [person["body"]] + list(person["objs"]))
+    focus_on_eyes(scene, person["rig"])
     return scene, cam, person
+
+
+def focus_on_eyes(scene, rig):
+    """Foco preso nos olhos (estilo.md secao 3): Empty no ponto medio dos ossos eye.L/eye.R, seguindo
+    cabeca e avanco da camera (2,87 m -> 2,67 m). Substitui o focus_m do camera.json (plano y = 0)."""
+    emp = bpy.data.objects.new("FOCO_olhos", None)
+    scene.collection.objects.link(emp)
+    c1 = emp.constraints.new("COPY_LOCATION")
+    c1.target, c1.subtarget = rig, "eye.L"
+    c2 = emp.constraints.new("COPY_LOCATION")
+    c2.target, c2.subtarget = rig, "eye.R"
+    c2.influence = 0.5                      # media dos dois olhos
+    cam = scene.camera
+    cam.data.dof.focus_object = emp
+    for f in (0, 108, 239):
+        scene.frame_set(f)
+        d = (emp.matrix_world.translation - cam.matrix_world.translation).length
+        print("[scene] foco nos olhos q%d: %.3f m" % (f, d))
+    return emp
 
 
 def main():

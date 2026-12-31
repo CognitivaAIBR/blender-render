@@ -335,7 +335,9 @@ def zone_masks(co, lm):
     front = _smooth(ear_y + 0.012, ear_y - 0.004, y)
     face_front = _smooth(E[1] + 0.04, E[1] + 0.02, y)
 
-    d_lip = (x / hw) ** 2 + ((z - Mz) / 0.0105) ** 2
+    # still 1: elipse de +-10,5 mm pintava pele acima/abaixo do labio (mancha clara + fenda escura =
+    # "buraco"). Vermelhao real: superior ~8,5 mm, inferior ~10 mm a partir da fenda.
+    d_lip = (x / hw) ** 2 + ((z - Mz) / np.where(z > Mz, 0.0085, 0.0100)) ** 2
     lips = _smooth(1.15, 0.85, d_lip) * _smooth(Mo[1] + 0.018, Mo[1] + 0.008, y)
 
     # barba: linha superior diagonal (do bigode ao costeleta), inferior no pescoco
@@ -699,6 +701,149 @@ def _materials(body, objs, mods, lm):
             d.strength = 0.018
             d.mid_level = 0.35
             _move_modifier_first(o, d)
+            rig = _find_rig(body)
+            _shirt_folds(o, rig, body)
+            _mask_skin_under_shirt(body, rig, o)
+
+
+def _bone_head_local(rig, body, name):
+    return np.array((body.matrix_world.inverted() @ rig.matrix_world) @ rig.data.bones[name].head_local)
+
+
+def _shirt_folds(shirt, rig, body):
+    """Dobras de pano de verdade (geometria), still 1: "camiseta lisa demais".
+    Geometry Nodes depois do Armature: subdivide 1x (aresta 1,8 -> 0,9 cm) e empurra para FORA (nunca
+    para dentro -> nao abre buraco para a pele) uma altura h(rest_co) em metros:
+      * cintura: dobras de compressao horizontais, comprimento de onda 4,5 cm, 3-10 mm;
+      * tronco: drapeado diagonal grande, 11 cm, 2-13 mm (estilo.md: grandes 8-15 cm / 5-15 mm);
+      * braco direito levantado: dobras de tensao irradiando da axila para peito/ombro, ate 13 mm,
+        com peso 'braco' (0 = braco abaixado, 1 = no alto; keyframes em animate()).
+    So na camiseta (UV V >= 0,59 no atlas do male_casualsuit06), nunca no jeans."""
+    ng = bpy.data.node_groups.new("GN_rugas_linho", "GeometryNodeTree")
+    ng.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s_arm = ng.interface.new_socket(name="braco", in_out="INPUT", socket_type="NodeSocketFloat")
+    ng.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    gi = ng.nodes.new("NodeGroupInput")
+    go = ng.nodes.new("NodeGroupOutput")
+    sub = ng.nodes.new("GeometryNodeSubdivideMesh")
+    sub.inputs["Level"].default_value = 1
+    ng.links.new(gi.outputs[0], sub.inputs["Mesh"])
+
+    def named(name):
+        n = ng.nodes.new("GeometryNodeInputNamedAttribute")
+        n.data_type = "FLOAT_VECTOR"
+        n.inputs["Name"].default_value = name
+        return n.outputs["Attribute"]
+
+    P = named("rest_co")
+    x, y, z = M.sep_xyz(ng, P)[:3]
+    V = M.sep_xyz(ng, named("UVMap"))[1]
+    shirt_m = M.smooth(ng, V, 0.575, 0.595)
+    n1 = M.noise(ng, P, 6.0, 2.0, 0.5)
+    n2 = M.noise(ng, M.vmath(ng, "ADD", P, (1.7, 4.2, 0.3)), 9.0, 2.0, 0.5)
+    tau = 2.0 * math.pi
+
+    def outward(phase):                               # 0..1, crista estreita + vale largo (cara de dobra)
+        u = M.math_(ng, "MULTIPLY", M.math_(ng, "ADD", M.math_(ng, "SINE", phase), 1.0), 0.5)
+        return M.math_(ng, "MULTIPLY", u, u)
+
+    # cintura
+    ph_w = M.math_(ng, "MULTIPLY", M.math_(ng, "ADD", z, M.centered(ng, n1, 0.03)), tau / 0.045)
+    m_w = M.math_(ng, "MULTIPLY", M.smooth(ng, z, 0.93, 0.99), M.smooth(ng, z, 1.22, 1.14))
+    h = M.math_(ng, "MULTIPLY", outward(ph_w), M.math_(ng, "MULTIPLY", m_w, M.mix_f(ng, n2, 0.003, 0.010)))
+    # drapeado diagonal grande
+    diag = M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", x, 0.55), z)
+    ph_d = M.math_(ng, "MULTIPLY", M.math_(ng, "ADD", diag, M.centered(ng, n1, 0.06)), tau / 0.11)
+    m_d = M.math_(ng, "MULTIPLY", M.smooth(ng, z, 0.95, 1.05), M.smooth(ng, z, 1.45, 1.35))
+    h = M.math_(ng, "ADD", h, M.math_(ng, "MULTIPLY", outward(ph_d),
+                                      M.math_(ng, "MULTIPLY", m_d, M.mix_f(ng, M.smooth(ng, n2, 0.3, 0.7), 0.002, 0.013))))
+    # tensao da axila direita (pessoa olha -Y; direita dela = -X)
+    sh = _bone_head_local(rig, body, "upperarm01.R")
+    ax, az = float(sh[0]) + 0.025, float(sh[2]) - 0.12      # axila: 2,5 cm para dentro, 12 cm abaixo do ombro
+    dx = M.math_(ng, "SUBTRACT", x, ax)
+    dz = M.math_(ng, "SUBTRACT", z, az)
+    r = M.math_(ng, "SQRT", M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", dx, dx), M.math_(ng, "MULTIPLY", dz, dz)))
+    ang = M.math_(ng, "ARCTAN2", dz, dx)
+    ph_t = M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", ang, 9.0), M.centered(ng, n1, 3.0))
+    m_t = M.math_(ng, "MULTIPLY", M.smooth(ng, r, 0.03, 0.07), M.smooth(ng, r, 0.30, 0.18))
+    m_t = M.math_(ng, "MULTIPLY", m_t, M.smooth(ng, dx, -0.03, 0.01))            # so para dentro do tronco
+    a_t = M.math_(ng, "MULTIPLY", gi.outputs[s_arm.identifier], 0.013)
+    h = M.math_(ng, "ADD", h, M.math_(ng, "MULTIPLY", outward(ph_t), M.math_(ng, "MULTIPLY", m_t, a_t)))
+    h = M.math_(ng, "MULTIPLY", h, shirt_m)
+
+    nrm = ng.nodes.new("GeometryNodeInputNormal")
+    off = M.vmath(ng, "SCALE", nrm.outputs[0], scale=h)
+    sp = ng.nodes.new("GeometryNodeSetPosition")
+    ng.links.new(sub.outputs["Mesh"], sp.inputs["Geometry"])
+    ng.links.new(off, sp.inputs["Offset"])
+    ng.links.new(sp.outputs["Geometry"], go.inputs[0])
+
+    md = shirt.modifiers.new("rugas_gn", "NODES")
+    md.node_group = ng
+    names = [m.name for m in shirt.modifiers]
+    target = names.index("Armature") + 1 if "Armature" in names else len(names) - 1
+    try:
+        shirt.modifiers.move(len(names) - 1, target)
+    except (AttributeError, TypeError):
+        with bpy.context.temp_override(object=shirt, active_object=shirt):
+            bpy.ops.object.modifier_move_to_index(modifier=md.name, index=target)
+    shirt["rugas_socket"] = s_arm.identifier
+    print("[pessoa] dobras GN na camiseta: axila rest (%.3f, %.3f); pilha %s" %
+          (ax, az, [m.name for m in shirt.modifiers]))
+    return md
+
+
+def _mask_skin_under_shirt(body, rig, shirt, max_gap=0.04, edge_margin=0.03):
+    """Still 1: pele do braco/axila atravessava a manga com o braco levantado. Esconde (Mask do MPFB,
+    grupo Delete.<roupa>) os vertices da pele que estao COBERTOS pela camiseta na pose de repouso:
+    ponto mais proximo da roupa a < 4 cm, do lado de fora da pele, e a > 3 cm de qualquer borda da
+    roupa (barra/manga/gola) -> nao abre buraco visivel pela abertura da manga."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.kdtree import KDTree
+    vg = next((g for g in body.vertex_groups if g.name.startswith("Delete.")), None)
+    if vg is None:
+        print("[pessoa] AVISO: sem grupo Delete.* na pele; mascara da manga ignorada")
+        return 0
+    bco = _rest_coords(body, rig)
+    sco = np.array([d.vector[:] for d in shirt.data.attributes["rest_co"].data], dtype=np.float64)
+    polys = [tuple(p.vertices) for p in shirt.data.polygons]
+    bvh = BVHTree.FromPolygons([tuple(v) for v in sco], polys)
+    ecount = {}
+    for p in shirt.data.polygons:
+        for e in p.edge_keys:
+            ecount[e] = ecount.get(e, 0) + 1
+    border = sorted({i for e, c in ecount.items() if c == 1 for i in e})
+    kd = KDTree(len(border))
+    for k, i in enumerate(border):
+        kd.insert(sco[i], k)
+    kd.balance()
+    # so na regiao da camiseta (tronco/ombro/braco), nunca pescoco/rosto/maos
+    body_idx = _group_indices(body, "body")
+    cand = np.zeros(len(bco), dtype=bool)
+    if body_idx is not None:
+        cand[body_idx] = True
+    cand &= (bco[:, 2] > 0.95) & (bco[:, 2] < 1.50)
+    gi = vg.index
+    already = np.zeros(len(bco), dtype=bool)
+    for v in body.data.vertices:
+        for g in v.groups:
+            if g.group == gi and g.weight > 0.5:
+                already[v.index] = True
+    add = []
+    for i in np.nonzero(cand & ~already)[0]:
+        loc, nrm, fi, dist = bvh.find_nearest(Vector(bco[i]), max_gap)
+        if loc is None:
+            continue
+        if (loc - Vector(bco[i])).dot(nrm) < -0.002 and dist > 0.004:
+            continue                                     # pele por fora da roupa: nao esconder
+        _, _, dmin = kd.find(loc)
+        if dmin < edge_margin:
+            continue
+        add.append(int(i))
+    if add:
+        vg.add(add, 1.0, "REPLACE")
+    print("[pessoa] pele sob a camiseta escondida: +%d vertices (ja havia %d)" % (len(add), int(already.sum())))
+    return len(add)
 
 
 # ------------------------------------------------------------------ animacao (FK proprio, sem depender do roll dos ossos)
@@ -1020,6 +1165,27 @@ def animate(person, anim, cam_pos_world, fps=24):
                 pb.keyframe_insert("location", frame=f, group=n)
             anim_bones.add(n)
     print("[pessoa] esqueleto animado: %d ossos x %d quadros" % (len(anim_bones), n_frames))
+    for o in person["objs"]:
+        md = o.modifiers.get("rugas_gn") if o.type == "MESH" else None
+        if md is None:
+            continue
+        sock = o.get("rugas_socket")
+        try:      # Blender 5.x: modifiers[...].properties.inputs.<Socket_N>.value
+            st = getattr(md.properties.inputs, sock)
+            path = st.path_from_id() + ".value"
+
+            def setv(v, st=st):
+                st.value = v
+        except AttributeError:      # 4.x: md["Socket_N"]
+            path = 'modifiers["%s"]["%s"]' % (md.name, sock)
+
+            def setv(v, md=md):
+                md[sock] = v
+        for f in range(n_frames):
+            sh = keys[f]["shoulder_r"][1]
+            setv(float(min(max((sh - 6.0) / (72.0 - 6.0), 0.0), 1.0)))
+            o.keyframe_insert(data_path=path, frame=f)
+        print("[pessoa] dobras de tensao animadas com o braco em", o.name)
 
 
 # ------------------------------------------------------------------ rosto (shape keys)

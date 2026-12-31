@@ -25,7 +25,23 @@ REFLECTOR = {
     "color": (1.00, 0.86, 0.72),
     # [calibrar no still] alvo: bochecha +0,8 EV vs render sem rebatedor. Conta de partida:
     # E_frente ~1,15 -> precisa somar ~0,85; E ~ P*cos/(pi*d^2), d = 1,78 m, cos ~0,85 -> P ~ 10 W.
-    "power_w": 10.0,
+    # still 1 (medido no PNG): 10 W deu +0,38 / +0,67 EV nas bochechas -> 13 W para ~+0,8 EV.
+    "power_w": 13.0,
+}
+
+# Recorte de contraluz (avaliacao do still 1: "luz chapada, sem rim"). Medido no still 1: o Sol real
+# (4,2 graus de elevacao, 145 graus da lente) so acende uma lasca de 1-2 px no contorno, com luma
+# linear ~0,6 — igual ao ceu atras (0,68) -> some. Cheat classico de cinema: um "kicker" quente
+# 3/4 de tras, do MESMO lado do sol (esquerda do quadro, fora do campo), que so ilumina a pessoa
+# (light linking: areia/fundo continuam so com o Sol fisico, sem quebrar a emenda com o HDRI).
+RIM = {
+    "az_deg": 55.0,      # a esquerda de +Y (o Sol esta a 35; 55 alarga a borda para 1-2 cm e da volume ao rosto)
+    "el_deg": 12.0,      # um pouco acima do Sol para pegar contorno do cabelo/ombro
+    "dist": 3.0,
+    "target": (0.0, 0.0, 1.45),
+    "size": 1.0,         # disco 1 m a 3 m: terminador macio no rosto, borda ainda nitida
+    "color": (1.0, 0.52, 0.20),   # mesmo matiz do Sol (~2800 K), um pouco menos saturado
+    "power_w": 1300.0,   # E ~ P/(pi d^2) ~ 46 W/m2 no eixo; calibrado no still: borda +1,5-2,5 EV sobre a bochecha
 }
 
 SAND_RADIUS = 14.0
@@ -93,7 +109,38 @@ def build_reflector(scene, power_w=None):
     obj.rotation_mode = "QUATERNION"
     obj.rotation_quaternion = d.to_track_quat("-Z", "Y")
     obj.visible_camera = False
-    obj.visible_glossy = False   # sem reflexo quadrado no olho/pele: so o preenchimento difuso
+    # still 1: sem reflexo o olho ficava sem brilho. Rebatedor dourado aparece como catchlight
+    # (reflexo real de rebatedor em retrato).
+    obj.visible_glossy = True
+    return obj
+
+
+def build_rim(scene, receivers):
+    """Kicker quente 3/4 de tras (RIM), com light linking: so ilumina os objetos em `receivers`."""
+    from mathutils import Vector
+    coll = bpy.data.collections.get("RIM_receptores") or bpy.data.collections.new("RIM_receptores")
+    for o in receivers:
+        if o.type == "MESH" and o.name not in coll.objects:
+            coll.objects.link(o)
+    az, el = math.radians(RIM["az_deg"]), math.radians(RIM["el_deg"])
+    d = Vector((-math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el)))
+    data = bpy.data.lights.new("RIM_kicker", "AREA")
+    data.shape = "DISK"
+    data.size = RIM["size"]
+    data.energy = RIM["power_w"]
+    data.color = RIM["color"]
+    obj = bpy.data.objects.new("RIM_kicker", data)
+    scene.collection.objects.link(obj)
+    obj.location = Vector(RIM["target"]) + d * RIM["dist"]
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = (-d).to_track_quat("-Z", "Y")
+    obj.visible_camera = False
+    try:
+        obj.light_linking.receiver_collection = coll
+    except AttributeError:
+        print("[beach] AVISO: light linking indisponivel; RIM desligado para nao clarear a areia")
+        obj.hide_render = True
+    print("[beach] RIM em", tuple(round(v, 3) for v in obj.location), "->", len(coll.objects), "receptores")
     return obj
 
 
