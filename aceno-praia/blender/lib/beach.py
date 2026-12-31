@@ -36,11 +36,12 @@ REFLECTOR = {
 # (light linking: areia/fundo continuam so com o Sol fisico, sem quebrar a emenda com o HDRI).
 RIM = {
     "az_deg": 55.0,      # a esquerda de +Y (o Sol esta a 35; 55 alarga a borda para 1-2 cm e da volume ao rosto)
-    "el_deg": 12.0,      # um pouco acima do Sol para pegar contorno do cabelo/ombro
+    "el_deg": 15.0,      # um pouco acima do Sol para pegar contorno do cabelo/ombro (still 2: 12 -> 15)
     "dist": 3.0,
     "target": (0.0, 0.0, 1.45),
-    "size": 1.0,         # disco 1 m a 3 m: terminador macio no rosto, borda ainda nitida
-    "color": (1.0, 0.52, 0.20),   # mesmo matiz do Sol (~2800 K), um pouco menos saturado
+    "size": 0.8,         # disco 0,8 m a 3 m: terminador macio no rosto, borda nitida
+    # still 2: (1; 0,52; 0,20) saia quase branco na camiseta depois do AgX -> mais saturado (~2600 K)
+    "color": (1.0, 0.46, 0.15),
     "power_w": 1300.0,   # E ~ P/(pi d^2) ~ 46 W/m2 no eixo; calibrado no still: borda +1,5-2,5 EV sobre a bochecha
 }
 
