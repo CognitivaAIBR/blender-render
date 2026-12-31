@@ -115,8 +115,8 @@ def smooth(nt, x, e0, e1):
     n.interpolation_type = "SMOOTHSTEP"
     n.clamp = True
     setin(nt, n.inputs["Value"], x)
-    n.inputs["From Min"].default_value = e0
-    n.inputs["From Max"].default_value = e1
+    setin(nt, n.inputs["From Min"], e0)
+    setin(nt, n.inputs["From Max"], e1)
     return n.outputs["Result"]
 
 
@@ -134,9 +134,9 @@ def noise(nt, vec, scale, detail=2.0, rough=0.5, out="Fac"):
     except AttributeError:
         pass
     setin(nt, n.inputs["Vector"], vec)
-    n.inputs["Scale"].default_value = scale
-    n.inputs["Detail"].default_value = detail
-    n.inputs["Roughness"].default_value = rough
+    setin(nt, n.inputs["Scale"], scale)
+    setin(nt, n.inputs["Detail"], detail)
+    setin(nt, n.inputs["Roughness"], rough)
     return n.outputs[out]
 
 
@@ -145,16 +145,16 @@ def voronoi(nt, vec, scale, feature="F1", out="Distance", randomness=1.0):
     n.voronoi_dimensions = "3D"
     n.feature = feature
     setin(nt, n.inputs["Vector"], vec)
-    n.inputs["Scale"].default_value = scale
-    n.inputs["Randomness"].default_value = randomness
+    setin(nt, n.inputs["Scale"], scale)
+    setin(nt, n.inputs["Randomness"], randomness)
     return n.outputs[out]
 
 
 def bump(nt, height, strength, distance, normal=None):
     n = nt.nodes.new("ShaderNodeBump")
     setin(nt, n.inputs["Height"], height)
-    n.inputs["Strength"].default_value = strength
-    n.inputs["Distance"].default_value = distance
+    setin(nt, n.inputs["Strength"], strength)
+    setin(nt, n.inputs["Distance"], distance)
     if normal is not None:
         setin(nt, n.inputs["Normal"], normal)
     return n.outputs["Normal"]
