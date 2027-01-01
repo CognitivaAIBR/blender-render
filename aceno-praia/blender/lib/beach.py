@@ -121,7 +121,7 @@ def build_rim(scene, receivers):
     from mathutils import Vector
     coll = bpy.data.collections.get("RIM_receptores") or bpy.data.collections.new("RIM_receptores")
     for o in receivers:
-        if o.type == "MESH" and o.name not in coll.objects:
+        if o.type in ("MESH", "CURVES") and o.name not in coll.objects:   # CURVES = cabelo em fios
             coll.objects.link(o)
     az, el = math.radians(RIM["az_deg"]), math.radians(RIM["el_deg"])
     d = Vector((-math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el)))

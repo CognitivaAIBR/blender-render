@@ -72,6 +72,32 @@ HAIR = {   # estilo.md secao 4
 }
 HAIR_LEN_K = 4.0   # Blender: hair_length = 4 x |velocidade| (rna_particle: normfac = length / 4)
 
+# detalhe 2027-01 (David: "MUITOS DETALHES" em cabelo, barba e roupa). Tudo medido para 1080p no
+# enquadramento do filme (1,1 mm/px): fio isolado nao aparece; aparecem mechas, silhueta, fios soltos
+# contra o ceu e a sombra/textura da barba.
+# Cabelo = objeto Curves gerado aqui (numpy), preso ao osso "head" (cabelo curto ~ rigido com o cranio),
+# com mechas (clumping), comprimento variavel, fios soltos e vento por Geometry Nodes (tempo da cena,
+# deterministico: cada job da matrix renderiza qualquer quadro sem simulacao/cache).
+HAIR_CURVES = {
+    "count": 65000, "points": 7, "seed": 11,
+    "len_top": 0.042, "len_side": 0.012, "len_rand": 0.22,      # estilo.md: topo 3-5 cm, laterais 1-1,5 cm
+    "lift_top": 0.50, "lift_side": 0.30, "head_r": 0.085,
+    "clump_every": 40, "clump": (0.55, 0.90),                   # 1 guia a cada 40 fios -> mechas de ~6-7 mm
+    "fly_frac": 0.004, "fly_len": (1.25, 1.8),                  # fios soltos (flyaways) no topo/laterais
+    "r_root": 0.000045, "r_tip": 0.000015,                      # fio 0,09 mm na raiz (menos fios, mais grossos -> mechas)
+}
+# vento de ~3 m/s vindo da esquerda do quadro (-X -> +X): inclinacao media 10-24 % do comprimento,
+# rajada lenta (ruido 4D, ~0,9 Hz) + tremulacao das pontas 3,5 mm a 1,6-2,1 Hz (estilo.md: 3-8 mm a 1,5-3 Hz)
+WIND = {"dir": (1.0, 0.0, 0.0), "lean": 0.10, "gust": 0.14, "flutter_m": 0.0035, "f1": 2.1, "f2": 1.6}
+# barba de 3 dias em fios curtos (particulas, seguem a mandibula/sorriso) + sobrancelhas fio a fio
+# (o grupo de densidade MATA as particulas fora da mascara: so ~15 % da contagem nasce na barba)
+STUBBLE = {"count": 120000, "children": 0, "length": 0.0015, "diam": 0.00007, "tip": 0.45,
+           "normal": 0.45, "align": (0.0, -0.10, -0.55), "random": 0.75, "clump": 0.0,
+           "rough": 0.0002, "rough_end": 0.0, "melanin": 0.96, "red": 0.15}
+BROW = {"count": 6500, "children": 0, "length": 0.0050, "diam": 0.00004, "tip": 0.20,
+        "normal": 0.22, "align": (1.0, -0.05, 0.40), "random": 0.50, "clump": 0.0,
+        "rough": 0.0006, "rough_end": 0.0, "melanin": 0.72, "red": 0.32}
+
 FACE_KEYS = ["jawOpen", "mouthSmileLeft", "mouthSmileRight", "cheekSquintLeft", "cheekSquintRight",
              "eyeSquintLeft", "eyeSquintRight", "eyeBlinkLeft", "eyeBlinkRight", "browInnerUp",
              "browOuterUpLeft", "browOuterUpRight", "mouthDimpleLeft", "mouthDimpleRight",
@@ -344,8 +370,10 @@ def zone_masks(co, lm):
     x0, x1 = 0.03, max(ear_x - 0.012, 0.045)
     t = np.clip((ax - x0) / (x1 - x0), 0.0, 1.0)
     zb = np.where(ax <= x0, Mz + 0.017, (Mz + 0.022) + t * ((Ez - 0.012) - (Mz + 0.022)))
-    up = _smooth(zb + 0.004, zb - 0.004, z)
-    low = _smooth(cz - 0.035, cz - 0.015, z)                      # barba desce ~2,5 cm no pescoco
+    # detalhe 2027-01: borda irregular (ruido 1-2 cm, +-6 mm) e transicao difusa na bochecha/pescoco
+    zn = z + 0.006 * (2.0 * _vnoise(co, 0.016, 5) - 1.0) + 0.003 * (2.0 * _vnoise(co, 0.007, 6) - 1.0)
+    up = _smooth(zb + 0.006, zb - 0.009, zn)
+    low = _smooth(cz - 0.045, cz - 0.010, zn)                     # barba desce ~2,5-4 cm no pescoco, esfumada
     beard = up * low * front * (1.0 - lips) * head * (1.0 - ear) * _smooth(ear_x - 0.004, ear_x - 0.016, ax)
 
     # zona T (testa + dorso/ponta do nariz)
@@ -389,9 +417,22 @@ def zone_masks(co, lm):
     scalp = _smooth(zh - 0.004, zh + 0.006, z) * (1.0 - ear) * head * _smooth(Ez - 0.11, Ez - 0.09, z)
     hair_len = (0.28 + 0.72 * _smooth(Ez + 0.045, Ez + 0.085, z)) * (scalp > 0.01)
 
-    return {"m_beard": beard, "m_lips": lips, "m_tzone": tzone, "m_cheek": cheek, "m_flush": flush,
-            "m_crease": crease, "m_scalp": scalp, "m_body": body, "m_forehead": fore_lines,
-            "hair_len": hair_len}
+    # sobrancelhas (fios em particulas): faixa arqueada de |x| 10 mm (cabeca) a 56 mm (cauda), pico do
+    # arco a 65 %, 11 mm de altura na cabeca afinando para 5 mm na cauda, base ~16 mm acima do olho
+    brow = {}
+    s = np.clip((ax - 0.010) / 0.046, -0.2, 1.2)
+    zc = Ez + 0.0155 + 0.0065 * _smooth(0.0, 0.65, s) - 0.0045 * _smooth(0.72, 1.0, s)
+    half = 0.0055 * (1.0 - s) + 0.0025 * s
+    band = _smooth(0.0, 0.06, s) * _smooth(1.0, 0.90, s) * _smooth(half + 0.0012, half - 0.0008, np.abs(z - zc))
+    band = band * _smooth(E[1] + 0.035, E[1] + 0.020, y)
+    brow["brow_L"] = band * (x > 0)
+    brow["brow_R"] = band * (x < 0)
+
+    out = {"m_beard": beard, "m_lips": lips, "m_tzone": tzone, "m_cheek": cheek, "m_flush": flush,
+           "m_crease": crease, "m_scalp": scalp, "m_body": body, "m_forehead": fore_lines,
+           "m_ear": ear, "hair_len": hair_len}
+    out.update(brow)
+    return out
 
 
 # ------------------------------------------------------------------ construcao
@@ -514,11 +555,12 @@ def _hair_lengths(obj, md_name):
     parts = ps.particles
     n = len(parts)
     out = []
-    for i in range(0, n, max(1, n // 400)):
+    for i in range(0, n, max(1, n // 2000)):
         hk = parts[i].hair_keys
         if len(hk) >= 2:
             out.append((Vector(hk[-1].co) - Vector(hk[0].co)).length)
-    return np.array(out)
+    out = np.array(out)
+    return out[out > 1e-7]                   # particulas mortas (peso 0 no grupo de densidade)
 
 
 def _check_hair_length(obj, md_name, ps, target):
@@ -527,6 +569,10 @@ def _check_hair_length(obj, md_name, ps, target):
         L = _hair_lengths(obj, md_name)
         if len(L) < 20:
             print("[pessoa] AVISO: nao medi o cabelo (%d fios com chaves)" % len(L))
+            return
+        L = L[L > 1e-7]                      # particulas mortas (peso 0 no grupo de densidade) tem comprimento 0
+        if len(L) < 20:
+            print("[pessoa] AVISO: %s com %d fios medidos" % (md_name, len(L)))
             return
         p90 = float(np.percentile(L, 90))
         print("[pessoa] cabelo medido: mediana %.1f mm, p90 %.1f mm, max %.1f mm (alvo topo %.1f mm)" %
@@ -585,13 +631,16 @@ def build(assets_dir, with_hair=True):
     print("[pessoa] altura MPFB %.4f m -> escala %.4f" % (height_local, s))
 
     masks = zone_masks(co, lm)
+    objs = _human_objects(rig)
     # fios so na pele visivel (o basemesh tem geometria auxiliar escondida, ex.: helper de cabelo)
     body_idx = _group_indices(body, "body")
+    bw = np.ones(len(co), dtype=np.float32)
     if body_idx is not None and len(body_idx) > 1000:
         bw = np.zeros(len(co), dtype=np.float32)
         bw[body_idx] = 1.0
-        for k in ("m_beard", "m_scalp", "hair_len"):
+        for k in ("m_beard", "m_scalp", "hair_len", "brow_L", "brow_R", "m_ear"):
             masks[k] = masks[k] * bw
+    masks["m_wet"] = _wet_mask(body, rig, objs, co, lm) * bw
     _set_point_attr(body, "rest_co", co)
     for k, v in masks.items():
         if k.startswith("m_"):
@@ -600,23 +649,265 @@ def build(assets_dir, with_hair=True):
     pack.update({k: v for k, v in masks.items() if k.startswith("m_")})
     _pack_uv(body, pack)
     _set_vgroup(body, "barba", masks["m_beard"])
+    # densidade da barba: borda irregular e falhas (ruido 1-2 cm), mais rala no alto da bochecha
+    dens = np.clip(0.55 + 1.1 * (_vnoise(co, 0.018, 3) - 0.5) + 0.5 * (_vnoise(co, 0.006, 4) - 0.5), 0.0, 1.0)
+    _set_vgroup(body, "barba_dens", np.clip(masks["m_beard"] * 1.4 - 0.25, 0.0, 1.0) * dens)
     _set_vgroup(body, "couro", masks["m_scalp"])
     _set_vgroup(body, "comprimento", masks["hair_len"])
+    _set_vgroup(body, "sobrancelha.L", masks["brow_L"])
+    _set_vgroup(body, "sobrancelha.R", masks["brow_R"])
 
-    objs = _human_objects(rig)
     _materials(body, objs, mods, lm)
 
     _report_packed(body)
     if with_hair:
-        hp = HAIR["scalp"]
-        _add_hair(body, "CABELO", "couro", "comprimento",
-                  M.hair("MAT_cabelo", hp["melanin"], hp["red"], 0.30, 0.30), hp, seed=11)
-        # barba de 3 dias (1,0-1,5 mm) fica no shader da pele (sombra + pontos + bump), sem fios
+        # Barba e sobrancelhas em particulas num EMISSOR-COPIA do corpo (mesma malha, shape keys e
+        # esqueleto -> segue mandibula, sorriso e sobrancelha), emissor invisivel e SEM motion blur:
+        # no teste local, o blur de deformacao do Cycles casava fios diferentes entre os sub-quadros
+        # (grupo de densidade mata particulas) e desenhava riscos de 10 cm no ceu.
+        emit = body.copy()
+        emit.name = "aceno.pelos"
+        for coll in body.users_collection:
+            coll.objects.link(emit)
+        try:
+            emit.cycles.use_motion_blur = False
+        except AttributeError:
+            print("[pessoa] AVISO: sem cycles.use_motion_blur no objeto de pelos")
+        sp = STUBBLE
+        ps_b = _add_hair(emit, "BARBA", "barba_dens", None, M.hair("MAT_barba", sp["melanin"], sp["red"], 0.35, 0.30), sp, seed=23)
+        bp = BROW
+        mat_b = M.hair("MAT_sobrancelha", bp["melanin"], bp["red"], 0.32, 0.30)
+        for side, sx in (("L", 1.0), ("R", -1.0)):
+            p = dict(bp, align=(sx * bp["align"][0], bp["align"][1], bp["align"][2]))
+            _add_hair(emit, "SOBRANCELHA_" + side, "sobrancelha." + side, None, mat_b, p, seed=31 if sx > 0 else 37)
+        for ps_ in emit.particle_systems:
+            ps_.settings.render_step = 2
+        emit.show_instancer_for_render = False        # so os fios renderizam (o corpo original ja renderiza a pele)
+        objs = list(objs) + [emit]
 
     # mundo: escala para 1,76 m e orientacao canonica
     rig.matrix_world = Matrix.Translation((0, 0, 0)) @ (C.transposed().to_4x4()) @ Matrix.Scale(s, 4)
     bpy.context.view_layer.update()
+    if with_hair:
+        hair_obj = _hair_curves(body, rig, lm, co, masks)
+        if hair_obj is not None:
+            objs = list(objs) + [hair_obj]
     return {"rig": rig, "body": body, "objs": objs, "lm": lm, "C": C, "scale": s, "mods": mods}
+
+
+def _vnoise(co, scale_m, seed, n=14):
+    """Ruido suave 0..1 (soma de senos com direcoes aleatorias), comprimento de onda ~scale_m."""
+    rng = np.random.RandomState(seed)
+    k = rng.normal(size=(n, 3))
+    k = k / np.linalg.norm(k, axis=1, keepdims=True) * (2.0 * math.pi / scale_m) * rng.uniform(0.7, 1.3, (n, 1))
+    ph = rng.uniform(0, 2 * math.pi, n)
+    v = np.sin(co @ k.T + ph).sum(axis=1) / math.sqrt(n / 2.0)
+    return np.clip(0.5 + 0.25 * v, 0.0, 1.0)
+
+
+def _wet_mask(body, rig, objs, co, lm):
+    """Borda da palpebra encostada no globo (linha d'agua + menisco lacrimal): vertices da pele a
+    < 1-2,6 mm da malha do olho."""
+    from mathutils.bvhtree import BVHTree
+    eye_o = next((o for o in objs if o.type == "MESH" and ("high-poly" in o.name.lower() or o.name.lower().endswith(".eyes"))), None)
+    out = np.zeros(len(co), dtype=np.float32)
+    if eye_o is None:
+        print("[pessoa] AVISO: sem malha de olho; mascara umida vazia")
+        return out
+    eco = _rest_coords(eye_o, rig)
+    bvh = BVHTree.FromPolygons([tuple(v) for v in eco], [tuple(p.vertices) for p in eye_o.data.polygons])
+    cand = np.nonzero((np.abs(co[:, 2] - lm["E"][2]) < 0.025) & (np.abs(np.abs(co[:, 0]) - abs(lm["eyeL"][0])) < 0.03)
+                      & (co[:, 1] < lm["E"][1] + 0.02))[0]
+    for i in cand:
+        hit = bvh.find_nearest(Vector(co[i]), 0.004)
+        if hit[0] is not None:
+            out[i] = float(_smooth(0.0026, 0.0010, hit[3]))
+    print("[pessoa] borda umida das palpebras: %d vertices (>0,5: %d)" % (int((out > 0.01).sum()), int((out > 0.5).sum())))
+    return out
+
+
+def _hair_curves(body, rig, lm, co, masks):
+    """Cabelo curto em ~90 mil curvas: raizes no couro (mascara m_scalp), direcao penteada para tras/baixo,
+    arco que acompanha o cranio, mechas por clumping, comprimento variavel, 1 % de fios soltos."""
+    from mathutils.kdtree import KDTree
+    H = HAIR_CURVES
+    rng = np.random.RandomState(H["seed"])
+    me = body.data
+    me.calc_loop_triangles()
+    tri = np.empty(len(me.loop_triangles) * 3, dtype=np.int32)
+    me.loop_triangles.foreach_get("vertices", tri)
+    tri = tri.reshape(-1, 3)
+    sc = masks["m_scalp"]
+    w = sc[tri].mean(axis=1)
+    keep = (w > 0.25) & (sc[tri].min(axis=1) > 0.02)
+    tri, w = tri[keep], w[keep]
+    a, b, c = co[tri[:, 0]], co[tri[:, 1]], co[tri[:, 2]]
+    fn = np.cross(b - a, c - a)
+    area = 0.5 * np.linalg.norm(fn, axis=1)
+    vn = np.zeros_like(co)
+    for k in range(3):
+        np.add.at(vn, tri[:, k], fn)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+    prob = area * w
+    prob /= prob.sum()
+    N = H["count"]
+    ti = rng.choice(len(tri), size=N, p=prob)
+    r1, r2 = np.sqrt(rng.rand(N)), rng.rand(N)
+    bary = np.stack([1 - r1, r1 * (1 - r2), r1 * r2], axis=1)
+    T = tri[ti]
+    root = (co[T] * bary[:, :, None]).sum(axis=1)
+    n = (vn[T] * bary[:, :, None]).sum(axis=1)
+    hc = np.array([0.0, (lm["E"][1] + lm["back_y"]) / 2.0, lm["E"][2] + 0.03])
+    flip = ((root - hc) * n).sum(axis=1) < 0
+    n[flip] *= -1
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    Ez = lm["E"][2]
+    x, y, z = root[:, 0], root[:, 1], root[:, 2]
+    top = _smooth(Ez + 0.045, Ez + 0.090, z)
+    back = _smooth(hc[1], hc[1] + 0.05, y) * (1 - top)
+    L = H["len_side"] + (H["len_top"] - H["len_side"]) * _smooth(Ez + 0.025, Ez + 0.085, z)
+    L = L * (1.0 + H["len_rand"] * (rng.rand(N) * 2 - 1))
+    g_top = np.array([-0.25, 1.0, 0.15])
+    g_side = np.stack([np.sign(x) * 0.35, np.full(N, 0.55), np.full(N, -1.0)], axis=1)
+    g_back = np.array([0.0, 0.25, -1.0])
+    g = top[:, None] * g_top + (1 - top)[:, None] * (back[:, None] * g_back + (1 - back)[:, None] * g_side)
+    t = g - n * (g * n).sum(axis=1, keepdims=True)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    # giro aleatorio de +-15 graus em torno da normal
+    ang = np.radians(rng.uniform(-15, 15, N))
+    bt = np.cross(n, t)
+    t = t * np.cos(ang)[:, None] + bt * np.sin(ang)[:, None]
+    bt = np.cross(n, t)
+    lift = H["lift_side"] + (H["lift_top"] - H["lift_side"]) * top
+    # fios soltos
+    fly = (rng.rand(N) < H["fly_frac"] * 2.5 * (0.2 + 0.8 * np.maximum(top, _smooth(Ez + 0.0, Ez + 0.04, z))))
+    nf = int(fly.sum())
+    L[fly] *= rng.uniform(*H["fly_len"], nf)
+    fa = np.radians(rng.uniform(-60, 60, nf))
+    t[fly] = t[fly] * np.cos(fa)[:, None] + bt[fly] * np.sin(fa)[:, None]
+    lift[fly] = rng.uniform(0.7, 1.1, nf)
+    K = H["points"]
+    u = np.linspace(0.0, 1.0, K)[None, :, None]
+    Lr, lf = L[:, None, None], lift[:, None, None]
+    hug = np.where(fly, 0.35, 0.85)[:, None, None]
+    pts = (root[:, None, :] + t[:, None, :] * Lr * u
+           + n[:, None, :] * (Lr * lf * (u - 0.55 * u * u) - hug * (Lr * u) ** 2 / (2 * H["head_r"])))
+    # ondulacao suave por fio (0,6 mm; fios soltos 2 mm)
+    wv = rng.normal(size=(N, 3))
+    wv -= n * (wv * n).sum(axis=1, keepdims=True)
+    amp = np.where(fly, 0.004, 0.0006)[:, None, None]
+    ph = rng.uniform(0, 2 * math.pi, N)[:, None, None]
+    fq = np.where(fly, rng.uniform(2.0, 4.0, N), rng.uniform(1.0, 2.5, N))[:, None, None]
+    pts += wv[:, None, :] * amp * np.sin(u * math.pi * fq + ph) * u
+    # mechas: cada fio puxa para o fio-guia mais proximo, mais forte na ponta
+    gi = np.nonzero(~fly)[0]
+    guides = rng.choice(gi, size=max(1, len(gi) // H["clump_every"]), replace=False)
+    kd = KDTree(len(guides))
+    for k, gidx in enumerate(guides):
+        kd.insert(root[gidx], k)
+    kd.balance()
+    gsel = np.array([guides[kd.find(root[i])[1]] for i in range(N)])
+    cl = rng.uniform(*H["clump"], N) * np.clip(L / H["len_top"], 0.3, 1.0)
+    cl[fly] = 0.0
+    cw = (cl[:, None] * np.linspace(0, 1, K)[None, :] ** 1.3)[:, :, None]
+    pts = pts + cw * (pts[gsel] - pts)
+    # volume irregular por mecha (+-35 %): silhueta do topo recortada contra o ceu
+    gl = rng.uniform(0.65, 1.35, len(root))[gsel]
+    rel = pts - root[:, None, :]
+    rn = (rel * n[:, None, :]).sum(axis=2, keepdims=True)
+    pts = pts + n[:, None, :] * np.maximum(rn, 0.0) * (gl[:, None, None] - 1.0)
+    pts[:, 0, :] = root
+    # raio: raiz 0,036 mm -> ponta 0,012 mm (fios soltos 70 %)
+    rad = H["r_root"] + (H["r_tip"] - H["r_root"]) * np.linspace(0, 1, K)[None, :]
+    rad = rad * np.where(fly, 0.7, 1.0)[:, None]
+    # espaco do mundo (pose de repouso) -> objeto preso ao osso "head"
+    Mw = np.array(body.matrix_world)
+    pw = pts.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3]
+    nw = n @ Mw[:3, :3].T
+    nw /= np.linalg.norm(nw, axis=1, keepdims=True)
+    cv = bpy.data.hair_curves.new("CABELO_fios")
+    cv.add_curves([K] * N)
+    cv.position_data.foreach_set("vector", pw.astype(np.float32).ravel())
+    ra = cv.attributes.get("radius") or cv.attributes.new("radius", "FLOAT", "POINT")
+    ra.data.foreach_set("value", (rad * float(np.cbrt(abs(np.linalg.det(Mw[:3, :3]))))).astype(np.float32).ravel())
+    hn = cv.attributes.new("hn", "FLOAT_VECTOR", "POINT")
+    hn.data.foreach_set("vector", np.repeat(nw, K, axis=0).astype(np.float32).ravel())
+    hr = cv.attributes.new("hr", "FLOAT", "POINT")
+    hr.data.foreach_set("value", np.repeat(rng.rand(N), K).astype(np.float32))
+    cv.materials.append(M.hair_strands())
+    obj = bpy.data.objects.new("CABELO_fios", cv)
+    (body.users_collection[0] if body.users_collection else bpy.context.scene.collection).objects.link(obj)
+    bone = rig.data.bones["head"]
+    parent_rest = rig.matrix_world @ bone.matrix_local @ Matrix.Translation((0.0, bone.length, 0.0))
+    obj.parent = rig
+    obj.parent_type = "BONE"
+    obj.parent_bone = "head"
+    obj.matrix_parent_inverse = parent_rest.inverted()
+    obj.matrix_basis = Matrix.Identity(4)
+    _hair_wind_gn(obj, parent_rest)
+    print("[pessoa] cabelo em curvas: %d fios (%d soltos, %d mechas), comprimento mediana %.1f mm, p95 %.1f mm" %
+          (N, nf, len(guides), 1000 * np.median(L), 1000 * np.percentile(L, 95)))
+    return obj
+
+
+def _hair_wind_gn(obj, parent_rest):
+    """Vento por Geometry Nodes, so funcao do tempo da cena (sem simulacao): inclinacao media +
+    rajada 4D lenta + tremulacao das pontas; nunca empurra o fio para dentro do couro (atributo hn)."""
+    W = WIND
+    wdir = (parent_rest.to_3x3().inverted() @ Vector(W["dir"])).normalized()   # mundo -> espaco do objeto
+    ng = bpy.data.node_groups.new("GN_vento_cabelo", "GeometryNodeTree")
+    ng.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    gi = ng.nodes.new("NodeGroupInput")
+    go = ng.nodes.new("NodeGroupOutput")
+    pos = ng.nodes.new("GeometryNodeInputPosition").outputs[0]
+    tpar = ng.nodes.new("GeometryNodeSplineParameter").outputs["Factor"]
+    slen = ng.nodes.new("GeometryNodeSplineLength").outputs["Length"]
+    secs = ng.nodes.new("GeometryNodeInputSceneTime").outputs["Seconds"]
+
+    def named(name, kind):
+        nd = ng.nodes.new("GeometryNodeInputNamedAttribute")
+        nd.data_type = kind
+        nd.inputs["Name"].default_value = name
+        return nd.outputs["Attribute"]
+    hn, hr = named("hn", "FLOAT_VECTOR"), named("hr", "FLOAT")
+
+    def noise4(vec, scale, w_speed):
+        nd = ng.nodes.new("ShaderNodeTexNoise")
+        nd.noise_dimensions = "4D"
+        M.setin(ng, nd.inputs["Vector"], vec)
+        M.setin(ng, nd.inputs["W"], M.math_(ng, "MULTIPLY", secs, w_speed))
+        nd.inputs["Scale"].default_value = scale
+        nd.inputs["Detail"].default_value = 1.0
+        return nd.outputs[0]
+    gust = M.smooth(ng, noise4(pos, 5.0, 0.9), 0.30, 0.75)
+    t16 = M.math_(ng, "POWER", tpar, 1.6)
+    lean = M.math_(ng, "MULTIPLY", M.math_(ng, "MULTIPLY", slen, t16),
+                   M.math_(ng, "ADD", W["lean"], M.math_(ng, "MULTIPLY", gust, W["gust"])))
+    px = M.sep_xyz(ng, pos)[0]
+    two_pi = 2.0 * math.pi
+    ph1 = M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", secs, two_pi * W["f1"]),
+                  M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", hr, two_pi), M.math_(ng, "MULTIPLY", px, 25.0)))
+    ph2 = M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", secs, two_pi * W["f2"]), M.math_(ng, "MULTIPLY", hr, 3.1))
+    fl = M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", M.math_(ng, "SINE", ph1), 0.6),
+                 M.math_(ng, "MULTIPLY", M.math_(ng, "SINE", ph2), 0.4))
+    # tremulacao proporcional ao comprimento (fio de 4 cm -> 3,5 mm na ponta)
+    fl = M.math_(ng, "MULTIPLY", fl, M.math_(ng, "MULTIPLY", M.math_(ng, "MULTIPLY", tpar, tpar),
+                                             M.math_(ng, "MULTIPLY", slen, W["flutter_m"] / 0.04)))
+    amt = M.math_(ng, "ADD", lean, fl)
+    disp = M.vmath(ng, "SCALE", tuple(wdir), scale=amt)
+    # sobe um pouco na rajada (o vento levanta as pontas)
+    disp = M.vmath(ng, "ADD", disp, M.vmath(ng, "SCALE", hn, scale=M.math_(ng, "MULTIPLY", M.math_(ng, "MULTIPLY", slen, t16),
+                                                                          M.math_(ng, "MULTIPLY", gust, 0.05))))
+    dn = M.math_(ng, "MINIMUM", M.vmath(ng, "DOT_PRODUCT", disp, hn), 0.0)
+    disp = M.vmath(ng, "SUBTRACT", disp, M.vmath(ng, "SCALE", hn, scale=dn))
+    sp = ng.nodes.new("GeometryNodeSetPosition")
+    ng.links.new(gi.outputs[0], sp.inputs["Geometry"])
+    ng.links.new(disp, sp.inputs["Offset"])
+    ng.links.new(sp.outputs["Geometry"], go.inputs[0])
+    md = obj.modifiers.new("vento", "NODES")
+    md.node_group = ng
+    return md
 
 
 def _materials(body, objs, mods, lm):
@@ -682,15 +973,19 @@ def _materials(body, objs, mods, lm):
                             continue
                         else:
                             imgs.setdefault("diffuse", nd.image)
-            cloth = M.linen_and_denim(imgs)
-            for i in range(len(o.data.materials)):
-                o.data.materials[i] = cloth
+            geom = None
             try:
                 rc = _rest_coords(o, _find_rig(body))
                 _set_point_attr(o, "rest_co", rc)
-                _pack_uv(o, {"rest_x": rc[:, 0], "rest_y": rc[:, 1], "rest_z": rc[:, 2]})
+                dist, geom = _shirt_borders(o, rc, _find_rig(body), body)
+                pk = {"rest_x": rc[:, 0], "rest_y": rc[:, 1], "rest_z": rc[:, 2]}
+                pk.update(dist)
+                _pack_uv(o, pk)
             except RuntimeError as exc:
                 print("[pessoa] AVISO roupa sem rest_co:", exc)
+            cloth = M.linen_and_denim(imgs, geom=geom)
+            for i in range(len(o.data.materials)):
+                o.data.materials[i] = cloth
             # rugas grandes do linho: comprimento de onda 8-15 cm, amplitude 5-15 mm, para fora do corpo
             tex = bpy.data.textures.new("TEX_rugas_linho", "CLOUDS")
             tex.noise_scale = 0.07
@@ -704,6 +999,96 @@ def _materials(body, objs, mods, lm):
             rig = _find_rig(body)
             _shirt_folds(o, rig, body)
             _mask_skin_under_shirt(body, rig, o)
+            # espessura real (barra, mangas e gola com borda): 1,4 mm para dentro, com aro
+            so = o.modifiers.new("espessura", "SOLIDIFY")
+            so.thickness = 0.0014
+            so.offset = -1.0
+            so.use_rim = True
+            so.use_even_offset = False        # teste local: "even" gerava espinho na dobra da axila
+            so.thickness_clamp = 1.0          # nunca mais grosso que a aresta vizinha
+            names = [m.name for m in o.modifiers]
+            if "Subdivision" in names:        # antes do subsurf do MPFB
+                try:
+                    o.modifiers.move(len(names) - 1, names.index("Subdivision"))
+                except (AttributeError, TypeError):
+                    with bpy.context.temp_override(object=o, active_object=o):
+                        bpy.ops.object.modifier_move_to_index(modifier=so.name, index=names.index("Subdivision"))
+            print("[pessoa] pilha da roupa:", [m.name for m in o.modifiers])
+
+
+def _shirt_borders(shirt, rc, rig, body):
+    """Distancia de repouso (m) de cada vertice ate a gola, a barra e as bocas de manga (bordas abertas
+    da camiseta, classificadas por altura/posicao) + geometria das costuras para o shader."""
+    from mathutils.kdtree import KDTree
+    me = shirt.data
+    nl = len(me.loops)
+    uv = np.empty(nl * 2, dtype=np.float32)
+    me.uv_layers["UVMap"].data.foreach_get("uv", uv) if "UVMap" in me.uv_layers else me.uv_layers[0].data.foreach_get("uv", uv)
+    vidx = np.empty(nl, dtype=np.int32)
+    me.loops.foreach_get("vertex_index", vidx)
+    vv = np.zeros(len(rc), dtype=np.float32)
+    vv[vidx] = uv.reshape(-1, 2)[:, 1]
+    shirt_v = vv > 0.58
+    ec = {}
+    for p in me.polygons:
+        for e in p.edge_keys:
+            ec[e] = ec.get(e, 0) + 1
+    bedges = [e for e, c in ec.items() if c == 1]
+    par = list(range(len(rc)))
+
+    def f(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+    for a, b in bedges:
+        par[f(a)] = f(b)
+    loops = {}
+    for a, b in bedges:
+        loops.setdefault(f(a), []).append((a, b))
+    shirt_loops = []
+    for edges in loops.values():
+        vs = sorted({i for e in edges for i in e})
+        if shirt_v[vs].mean() > 0.5:
+            shirt_loops.append((rc[vs].mean(axis=0), edges))
+    if len(shirt_loops) < 3:
+        raise RuntimeError("camiseta: %d bordas (esperado 4)" % len(shirt_loops))
+    shirt_loops.sort(key=lambda t: t[0][2])
+    hem, neck = shirt_loops[0], shirt_loops[-1]
+    sleeves = shirt_loops[1:-1]
+
+    def dist_to(loops_):
+        pts = []
+        for _, edges in loops_:
+            for a, b in edges:
+                k = max(2, int(np.linalg.norm(rc[a] - rc[b]) / 0.002))
+                for s in np.linspace(0, 1, k):
+                    pts.append(rc[a] * (1 - s) + rc[b] * s)
+        kd = KDTree(len(pts))
+        for i, p in enumerate(pts):
+            kd.insert(p, i)
+        kd.balance()
+        d = np.array([kd.find(p)[2] for p in rc], dtype=np.float32)
+        d[~shirt_v] = 1.0
+        return np.minimum(d, 1.0)
+    dist = {"d_neck": dist_to([neck]), "d_hem": dist_to([hem]), "d_sleeve": dist_to(sleeves)}
+    to_local = shirt.matrix_world.inverted() @ rig.matrix_world
+    bn = rig.data.bones["upperarm01.L"]
+    J = np.array(to_local @ bn.head_local)
+    A = np.array(to_local @ bn.tail_local) - J
+    if J[0] < 0:
+        J[0], A[0] = -J[0], -A[0]
+    A = A / np.linalg.norm(A)
+    neck_pts = np.array([rc[i] for e in neck[1] for i in e])
+    neck_c = neck_pts.mean(axis=0)
+    circ = sum(np.linalg.norm(rc[a] - rc[b]) for a, b in neck[1])
+    top_sh = rc[shirt_v & (np.abs(np.abs(rc[:, 0]) - J[0] + 0.03) < 0.02)]
+    sh_z = float(top_sh[:, 2].max()) if len(top_sh) else float(J[2] + 0.03)
+    geom = {"J": tuple(float(v) for v in J), "A": tuple(float(v) for v in A), "yc": float(J[1] + 0.006),
+            "sh_z": sh_z, "neck_c": (float(neck_c[0]), float(neck_c[1])), "rib_n": float(round(circ / 0.0025))}
+    print("[pessoa] camiseta: gola z %.3f (perimetro %.2f m, %d nervuras), barra z %.3f, %d mangas; ombro z %.3f" %
+          (neck[0][2], circ, geom["rib_n"], hem[0][2], len(sleeves), sh_z))
+    return dist, geom
 
 
 def _bone_head_local(rig, body, name):
@@ -722,11 +1107,12 @@ def _shirt_folds(shirt, rig, body):
     ng = bpy.data.node_groups.new("GN_rugas_linho", "GeometryNodeTree")
     ng.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     s_arm = ng.interface.new_socket(name="braco", in_out="INPUT", socket_type="NodeSocketFloat")
+    s_wave = ng.interface.new_socket(name="aceno", in_out="INPUT", socket_type="NodeSocketFloat")
     ng.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     gi = ng.nodes.new("NodeGroupInput")
     go = ng.nodes.new("NodeGroupOutput")
     sub = ng.nodes.new("GeometryNodeSubdivideMesh")
-    sub.inputs["Level"].default_value = 1
+    sub.inputs["Level"].default_value = 2      # detalhe 2027-01: 1,65 cm -> 4 mm (+ subsurf do MPFB = 2 mm)
     ng.links.new(gi.outputs[0], sub.inputs["Mesh"])
 
     def named(name):
@@ -769,6 +1155,45 @@ def _shirt_folds(shirt, rig, body):
     m_t = M.math_(ng, "MULTIPLY", m_t, M.smooth(ng, dx, -0.03, 0.01))            # so para dentro do tronco
     a_t = M.math_(ng, "MULTIPLY", gi.outputs[s_arm.identifier], 0.013)
     h = M.math_(ng, "ADD", h, M.math_(ng, "MULTIPLY", outward(ph_t), M.math_(ng, "MULTIPLY", m_t, a_t)))
+    # detalhe 2027-01 — amassado tipico do linho: rede de vincos vivos (Voronoi distancia-a-aresta sobre
+    # posicao distorcida), celulas de 6 cm (1,5-2,5 mm) e 3 cm (0,8 mm), em manchas; o sol rasante acende
+    Pa = M.vmath(ng, "MULTIPLY", P, (1.0, 1.0, 0.55))   # vincos alongados na vertical (peso do tecido)
+    Pd = M.vmath(ng, "ADD", Pa, M.vmath(ng, "SCALE", M.noise(ng, P, 9.0, 2.0, 0.5, out="Color"), scale=0.03))
+    vd1 = M.voronoi(ng, Pd, 16.0, "DISTANCE_TO_EDGE", "Distance")
+    vd2 = M.voronoi(ng, M.vmath(ng, "ADD", Pd, (0.31, 0.77, 0.12)), 34.0, "DISTANCE_TO_EDGE", "Distance")
+    patch = M.smooth(ng, M.noise(ng, M.vmath(ng, "ADD", P, (2.0, 0.0, 1.0)), 5.0, 2.0, 0.5), 0.40, 0.62)
+    cr = M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", M.smooth(ng, vd1, 0.10, 0.0), 0.0022),
+                 M.math_(ng, "MULTIPLY", M.smooth(ng, vd2, 0.08, 0.0), 0.0008))
+    h = M.math_(ng, "ADD", h, M.math_(ng, "MULTIPLY", cr, M.math_(ng, "ADD", 0.25, M.math_(ng, "MULTIPLY", patch, 0.75))))
+    # gola canelada 1,2 mm acima do corpo da camiseta (d_neck empacotado no mapa AC_pack3)
+    pk3 = M.sep_xyz(ng, named("AC_pack3"))
+    pk4 = M.sep_xyz(ng, named("AC_pack4"))
+    d_neck, d_hem, d_slv = pk3[0], pk3[1], pk4[0]
+    h = M.math_(ng, "ADD", h, M.math_(ng, "MULTIPLY", M.smooth(ng, d_neck, 0.0200, 0.0165), 0.0012))
+    # vento ~3 m/s da esquerda + aceno: barra e mangas tremulam (5-15 mm, estilo.md), tronco 1-2 mm.
+    # Funcao so do tempo da cena (ruido 4D) -> deterministico em qualquer job, sem simulacao.
+    secs = ng.nodes.new("GeometryNodeInputSceneTime").outputs["Seconds"]
+
+    def noise4(vec, scale, w_speed, off):
+        nd = ng.nodes.new("ShaderNodeTexNoise")
+        nd.noise_dimensions = "4D"
+        M.setin(ng, nd.inputs["Vector"], vec)
+        M.setin(ng, nd.inputs["W"], M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", secs, w_speed), off))
+        nd.inputs["Scale"].default_value = scale
+        nd.inputs["Detail"].default_value = 2.0
+        return nd.outputs[0]
+    near = M.math_(ng, "MAXIMUM", M.smooth(ng, d_hem, 0.14, 0.0), M.smooth(ng, d_slv, 0.09, 0.0))
+    fl1 = M.smooth(ng, noise4(P, 7.0, 1.4, 0.0), 0.30, 0.75)
+    fl2 = M.smooth(ng, noise4(P, 3.0, 0.7, 5.0), 0.30, 0.75)
+    h = M.math_(ng, "ADD", h, M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", near, M.math_(ng, "MULTIPLY", fl1, 0.009)),
+                                      M.math_(ng, "MULTIPLY", fl2, 0.0018)))
+    # manga direita ondula com o aceno (entrada "aceno" = |onda| com 2 quadros de atraso)
+    rs = M.smooth(ng, x, -0.05, -0.12)
+    ripple = M.math_(ng, "MULTIPLY", M.math_(ng, "ADD", M.math_(ng, "SINE", M.math_(ng, "ADD", M.math_(ng, "MULTIPLY", z, 140.0),
+                                                                                     M.math_(ng, "MULTIPLY", y, 90.0))), 1.0), 0.5)
+    a_w = M.math_(ng, "MULTIPLY", gi.outputs[s_wave.identifier], 0.004)
+    h = M.math_(ng, "ADD", h, M.math_(ng, "MULTIPLY", M.math_(ng, "MULTIPLY", M.smooth(ng, d_slv, 0.12, 0.0), rs),
+                                      M.math_(ng, "MULTIPLY", ripple, a_w)))
     h = M.math_(ng, "MULTIPLY", h, shirt_m)
 
     nrm = ng.nodes.new("GeometryNodeInputNormal")
@@ -788,6 +1213,7 @@ def _shirt_folds(shirt, rig, body):
         with bpy.context.temp_override(object=shirt, active_object=shirt):
             bpy.ops.object.modifier_move_to_index(modifier=md.name, index=target)
     shirt["rugas_socket"] = s_arm.identifier
+    shirt["aceno_socket"] = s_wave.identifier
     print("[pessoa] dobras GN na camiseta: axila rest (%.3f, %.3f); pilha %s" %
           (ax, az, [m.name for m in shirt.modifiers]))
     return md
@@ -1185,7 +1611,23 @@ def animate(person, anim, cam_pos_world, fps=24):
             sh = keys[f]["shoulder_r"][1]
             setv(float(min(max((sh - 6.0) / (72.0 - 6.0), 0.0), 1.0)))
             o.keyframe_insert(data_path=path, frame=f)
-        print("[pessoa] dobras de tensao animadas com o braco em", o.name)
+        sock2 = o.get("aceno_socket")
+        if sock2:
+            try:
+                st2 = getattr(md.properties.inputs, sock2)
+                path2 = st2.path_from_id() + ".value"
+
+                def setw(v, st2=st2):
+                    st2.value = v
+            except AttributeError:
+                path2 = 'modifiers["%s"]["%s"]' % (md.name, sock2)
+
+                def setw(v, md=md):
+                    md[sock2] = v
+            for f in range(n_frames):
+                setw(float(abs(wave_s(f - 2, fps))))
+                o.keyframe_insert(data_path=path2, frame=f)
+        print("[pessoa] dobras de tensao/aceno animadas com o braco em", o.name)
 
 
 # ------------------------------------------------------------------ rosto (shape keys)
@@ -1269,6 +1711,13 @@ def animate_face(person, n_frames=240):
             for f in range(n_frames):
                 key.value = float(np.clip(curve[f], 0.0, 1.0))
                 key.keyframe_insert("value", frame=f)
+    mat = bpy.data.materials.get("MAT_pele")
+    sn = mat.node_tree.nodes.get("SORRISO") if mat and mat.node_tree else None
+    if sn is not None:
+        for f in range(n_frames):
+            sn.outputs[0].default_value = float(S[f])
+            sn.outputs[0].keyframe_insert("default_value", frame=f)
+        print("[pessoa] rugas de sorriso (pes de galinha/nasolabial) animadas no shader da pele")
     print("[pessoa] rosto animado em", [ob.name for ob in targets])
 
 
