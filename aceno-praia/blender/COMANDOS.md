@@ -54,7 +54,7 @@ Se o still passar de ~50 s (final > 6,5 min/quadro), antes do final ajuste em `l
 - Final **sem denoiser** (`render_cfg.py`, `final.denoise=False`): o OIDN alisava fios, barba, poros e trama.
   Limiar adaptativo 0,01 deixa ~1 % de ruido = grao do estilo.md secao 7. Still/low seguem com OIDN.
 - Tempo medido no Actions (1920x1080): run 53075997218 (q108, teto 256) = 780 s; run 53079268111 (q185, linho
-  otimizado, teto 256) = 762 s; teto 224 a partir do detalhe 3 (ver abaixo o run do q108).
+  otimizado, teto 256) = 762 s; run 53081781527 (q108, teto 224, versao aprovada) = 530 s (8,8 min).
   12 quadros por job -> ~2,3-2,5 h por job, dentro do limite de 5 h.
 - Cabelo = objeto Curves `CABELO_fios` preso ao osso `head`, vento por Geometry Nodes (tempo da cena, sem simulacao).
   Barba/sobrancelha = particulas no emissor-copia `aceno.pelos` (sem motion blur, emissor invisivel).
