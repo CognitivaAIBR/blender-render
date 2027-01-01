@@ -7,8 +7,10 @@ barba de 3 dias, camiseta de linho azul-clara. 100 % por codigo, licencas livres
     units ARKit) e "visemes02" — todos CC0 (conferido nos packs/*.json em 2026-12-30).
     O personagem gerado (malha/rig/texturas) e CC0; nada do GPL vai para o render.
   * Por cima (deste arquivo + lib/materials.py): pele em 3 escalas com SSS random walk, mascaras por
-    zona (zona T, bochecha, labio, barba, rubor, vincos), barba de 3 dias e cabelo em fios (sistema de
-    particulas Hair -> curvas do Cycles), olho procedural com cornea/umidade, linho com trama e rugas.
+    zona (zona T, bochecha, labio, barba, rubor, vincos, orelha, borda umida da palpebra), rugas de
+    expressao animadas com o sorriso, sardas/pintas, barba de 3 dias e sobrancelhas em fios (particulas),
+    cabelo em ~65 mil curvas com mechas, fios soltos e vento (Geometry Nodes), olho com cornea/umidade,
+    linho com trama/slub, vincos geometricos, costuras, gola canelada, espessura e tremulacao.
 
 API do MPFB usada (lida no codigo-fonte 2.0.18 nesta sessao; o comportamento headless e HIPOTESE a
 confirmar no 1o run — ver COMANDOS.md):

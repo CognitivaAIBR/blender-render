@@ -5,7 +5,7 @@
 | ficha  | 960x540    | 64 spp fixos + OIDN (cada quadrante da grade) |
 | still  | 960x540    | 64 spp fixos + OIDN                           |
 | low    | 960x540    | 32 spp fixos + OIDN                           |
-| final  | 1920x1080  | adaptativo: limiar 0,01, max 256, min 32, SEM denoiser (detalhe) |
+| final  | 1920x1080  | adaptativo: limiar 0,01, max 224, min 32, SEM denoiser (detalhe) |
 
 Todos os presets usam as MESMAS configuracoes de luz/cor/seed (estilo.md secao 7: sem flicker entre
 jobs da matrix -> seed fixa, nada aleatorio por job).
@@ -16,11 +16,12 @@ PRESETS = {
     "ficha": {"res": (960, 540), "samples": 64, "adaptive": False, "threshold": 0.0},
     "still": {"res": (960, 540), "samples": 64, "adaptive": False, "threshold": 0.0},
     "low": {"res": (960, 540), "samples": 32, "adaptive": False, "threshold": 0.0},
-    "final": {"res": (1920, 1080), "samples": 256, "adaptive": True, "threshold": 0.01, "denoise": False},
+    "final": {"res": (1920, 1080), "samples": 224, "adaptive": True, "threshold": 0.01, "denoise": False},
 }
 # detalhe 2027-01: no final o OIDN apagava justamente o detalhe pedido (fios de cabelo/barba viravam
 # massa lisa, poros/trama sumiam; teste local lado a lado). Final sem denoiser: o limiar adaptativo
 # 0,01 deixa ~1 % de ruido, na faixa do grao pedido no estilo.md secao 7 (0,8-1,2 % no ceu).
+# Teto 256 -> 224: Actions mediu 762-780 s/quadro com 256; 224 = -6 % (teste local) para ficar <= 12 min.
 
 # estilo.md secao 7 — curva display (entrada -> saida)
 GRADE_CURVE = [(0.0, 0.02), (0.25, 0.235), (0.5, 0.5), (0.75, 0.77), (1.0, 0.98)]

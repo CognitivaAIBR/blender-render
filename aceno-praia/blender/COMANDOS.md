@@ -50,5 +50,15 @@ Estimativa: still 30–45 s/quadro → final 4–6 min/quadro → 12 × 5 min + 
 Se o still passar de ~50 s (final > 6,5 min/quadro), antes do final ajuste em `lib/render_cfg.py`:
 `final.threshold` 0,01 → 0,015 (≈ −25 %) ou `samples` 256 → 192. Avise o David antes, porque isso muda o acabamento.
 
+## Detalhe (2027-01-01, pedido do David: "MUITOS DETALHES" em rosto/pele e cabelo/roupa)
+- Final **sem denoiser** (`render_cfg.py`, `final.denoise=False`): o OIDN alisava fios, barba, poros e trama.
+  Limiar adaptativo 0,01 deixa ~1 % de ruido = grao do estilo.md secao 7. Still/low seguem com OIDN.
+- Tempo medido no Actions (1920x1080): run 53075997218 (q108, teto 256) = 780 s; run 53079268111 (q185, linho
+  otimizado, teto 256) = 762 s; teto 224 a partir do detalhe 3 (ver abaixo o run do q108).
+  12 quadros por job -> ~2,3-2,5 h por job, dentro do limite de 5 h.
+- Cabelo = objeto Curves `CABELO_fios` preso ao osso `head`, vento por Geometry Nodes (tempo da cena, sem simulacao).
+  Barba/sobrancelha = particulas no emissor-copia `aceno.pelos` (sem motion blur, emissor invisivel).
+- Debug: `ACENO_SUBDIV=1` baixa a subdivisao da camiseta no GN (2 -> 1, -14 % de tempo, vincos mais moles).
+
 ## Re-render parcial
 Mesmo comando com `frames=A-B` e `chunks` proporcional (12 quadros por job). Os quadros de cada job ficam 3 dias no artifact `frames-<modo>-<idx>`.
