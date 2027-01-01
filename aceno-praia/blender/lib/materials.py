@@ -405,13 +405,13 @@ def skin(lm, detail_image=None, detail_mean=None):
     dens = math_(nt, "ADD", math_(nt, "ADD", 0.80, centered(nt, noise(nt, P, 60.0, 2.0), 0.50)),
                  centered(nt, noise(nt, P, 300.0, 2.0), 0.30))
     beard_m = math_(nt, "MULTIPLY", m["m_beard"], dens, clamp=True)
-    dark = vmath(nt, "MULTIPLY", col, (0.50, 0.54, 0.66))
+    dark = vmath(nt, "MULTIPLY", col, (0.56, 0.60, 0.72))
     col = mix_rgb(nt, beard_m, col, dark)
     stub = voronoi(nt, P, 650.0, "F1", "Distance", randomness=0.9)
     dots = smooth(nt, stub, 0.24, 0.08)
     bcol = node(nt, "ShaderNodeRGB")
     bcol.outputs[0].default_value = srgb_hex(SKIN["beard"]) + (1.0,)
-    col = mix_rgb(nt, math_(nt, "MULTIPLY", math_(nt, "MULTIPLY", dots, beard_m), 0.9), col, bcol.outputs[0])
+    col = mix_rgb(nt, math_(nt, "MULTIPLY", math_(nt, "MULTIPLY", dots, beard_m), 0.5), col, bcol.outputs[0])   # run 1: 0,9 = pontilhado
     # couro cabeludo sob o cabelo
     hairc = node(nt, "ShaderNodeRGB")
     hairc.outputs[0].default_value = srgb_hex(SKIN["hair"]) + (1.0,)
@@ -649,9 +649,8 @@ def linen_and_denim(images=None, shirt_only=False, geom=None):
         denim_col = (0.05, 0.08, 0.15)
 
     # --- linho
-    slub_a = noise(nt, vmath(nt, "MULTIPLY", P, (250.0, 250.0, 40.0)), 1.0, 2.0)
-    slub_b = noise(nt, vmath(nt, "MULTIPLY", P, (40.0, 40.0, 250.0)), 1.0, 2.0)
-    slub = math_(nt, "MULTIPLY", math_(nt, "ADD", slub_a, slub_b), 0.5)
+    # (otimizacao 2027-01: camiseta = 45 % do tempo do quadro -> menos texturas, mesmas escalas)
+    slub = noise(nt, vmath(nt, "MULTIPLY", P, (250.0, 250.0, 40.0)), 1.0, 1.0)
     # still 1: "camiseta lisa demais, trama invisivel". Fios grossos do linho (slub) como riscos de
     # 3-4 mm x 3-6 cm nas duas direcoes da trama -> legiveis a 1,1 mm/px sem moire
     streak_v = smooth(nt, noise(nt, vmath(nt, "MULTIPLY", P, (320.0, 320.0, 22.0)), 1.0, 2.0), 0.58, 0.72)
@@ -665,26 +664,20 @@ def linen_and_denim(images=None, shirt_only=False, geom=None):
     lin_col = vmath(nt, "SCALE", lc.outputs[0], scale=v)
     lin_rough = math_(nt, "ADD", sum(LINEN["rough"]) / 2.0, centered(nt, slub, 0.1), clamp=True)
     # rugas medias 2-5 cm (amplitude 1-3 mm)
-    nrm = bump(nt, noise(nt, P, 28.0, 3.0, 0.5), 0.6, 0.002)
+    nrm = bump(nt, noise(nt, P, 28.0, 2.0, 0.5), 0.6, 0.002)
     # trama 0,6 mm (< 1 px a 1,1 mm/px): so normal, fraca (evita moire)
-    xyz = sep_xyz(nt, P)
-    k = 2.0 * math.pi / LINEN["weave_m"]
-    weave = math_(nt, "MULTIPLY",
-                  math_(nt, "SINE", math_(nt, "MULTIPLY", math_(nt, "ADD", xyz[0], xyz[1]), k)),
-                  math_(nt, "SINE", math_(nt, "MULTIPLY", xyz[2], k)))
-    nrm = bump(nt, weave, 0.04, 0.00005, nrm)
+    # (a senoide da trama de 0,6 mm saiu: < 1 px, nao aparecia; a trama visivel vem dos fios abaixo)
     nrm = bump(nt, slub, 0.25, 0.0003, nrm)
     nrm = bump(nt, streak, 0.35, 0.0003, nrm)
     # amassado tipico do linho: vincos finos de 1-2 cm (Voronoi F2-F1 = linhas de quebra)
     # (1o teste local: 0,35 lia como couro rachado -> mais distorcido e fraco)
-    Pd = vmath(nt, "ADD", P, vmath(nt, "SCALE", noise(nt, P, 14.0, 3.0, 0.6, out="Color"), scale=0.03))
-    crk = voronoi(nt, Pd, 45.0, "DISTANCE_TO_EDGE", "Distance")
-    crk = math_(nt, "MULTIPLY", smooth(nt, crk, 0.0, 0.10), smooth(nt, noise(nt, P, 9.0, 2.0), 0.35, 0.65))
+    crk = voronoi(nt, vmath(nt, "MULTIPLY", P, (1.0, 1.0, 0.6)), 45.0, "DISTANCE_TO_EDGE", "Distance")
+    crk = math_(nt, "MULTIPLY", smooth(nt, crk, 0.0, 0.10), smooth(nt, noise(nt, P, 9.0, 1.0), 0.35, 0.65))
     nrm = bump(nt, crk, 0.18, 0.0008, nrm)
     # detalhe 2027-01: fios irregulares (slub) de 0,4-0,8 mm x 5-30 mm nas duas direcoes, com cor
     # propria (linho tingido no fio = mescla) -> textura de trama visivel a 1,1 mm/px
-    yarn_w = noise(nt, vmath(nt, "MULTIPLY", P, (1.0, 1.0, 0.09)), 1700.0, 2.0, 0.5)   # urdume (vertical)
-    yarn_f = noise(nt, vmath(nt, "MULTIPLY", P, (0.09, 0.09, 1.0)), 1700.0, 2.0, 0.5)  # trama (horizontal)
+    yarn_w = noise(nt, vmath(nt, "MULTIPLY", P, (1.0, 1.0, 0.09)), 1700.0, 1.0, 0.5)   # urdume (vertical)
+    yarn_f = noise(nt, vmath(nt, "MULTIPLY", P, (0.09, 0.09, 1.0)), 1700.0, 1.0, 0.5)  # trama (horizontal)
     yarn_d = math_(nt, "MAXIMUM", smooth(nt, yarn_w, 0.62, 0.74), smooth(nt, yarn_f, 0.63, 0.75))
     yarn_l = math_(nt, "MAXIMUM", smooth(nt, yarn_w, 0.36, 0.26), smooth(nt, yarn_f, 0.35, 0.25))
     lin_col = _tint(nt, lin_col, math_(nt, "MULTIPLY", yarn_d, 0.55), (0.84, 0.86, 0.88))

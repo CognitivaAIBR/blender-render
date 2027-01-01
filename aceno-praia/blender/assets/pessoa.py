@@ -91,12 +91,14 @@ HAIR_CURVES = {
 WIND = {"dir": (1.0, 0.0, 0.0), "lean": 0.10, "gust": 0.14, "flutter_m": 0.0035, "f1": 2.1, "f2": 1.6}
 # barba de 3 dias em fios curtos (particulas, seguem a mandibula/sorriso) + sobrancelhas fio a fio
 # (o grupo de densidade MATA as particulas fora da mascara: so ~15 % da contagem nasce na barba)
-STUBBLE = {"count": 120000, "children": 0, "length": 0.0015, "diam": 0.00007, "tip": 0.45,
+STUBBLE = {"count": 75000, "children": 0, "length": 0.0015, "diam": 0.00007, "tip": 0.45,
            "normal": 0.45, "align": (0.0, -0.10, -0.55), "random": 0.75, "clump": 0.0,
            "rough": 0.0002, "rough_end": 0.0, "melanin": 0.96, "red": 0.15}
-BROW = {"count": 6500, "children": 0, "length": 0.0050, "diam": 0.00004, "tip": 0.20,
-        "normal": 0.22, "align": (1.0, -0.05, 0.40), "random": 0.50, "clump": 0.0,
-        "rough": 0.0006, "rough_end": 0.0, "melanin": 0.72, "red": 0.32}
+# ficha local: fios soltos demais (random 0,5, normal 0,22) liam como escamas -> deitados rente a pele,
+# pais + 4 filhos interpolados (fios finos, massa macia), castanho escuro
+BROW = {"count": 5000, "children": 2, "length": 0.0060, "diam": 0.000030, "tip": 0.20,
+        "normal": 0.10, "align": (1.0, -0.03, 0.38), "random": 0.12, "clump": 0.15,
+        "rough": 0.0003, "rough_end": 0.0006, "melanin": 0.80, "red": 0.30}
 
 FACE_KEYS = ["jawOpen", "mouthSmileLeft", "mouthSmileRight", "cheekSquintLeft", "cheekSquintRight",
              "eyeSquintLeft", "eyeSquintRight", "eyeBlinkLeft", "eyeBlinkRight", "browInnerUp",
@@ -371,8 +373,8 @@ def zone_masks(co, lm):
     t = np.clip((ax - x0) / (x1 - x0), 0.0, 1.0)
     zb = np.where(ax <= x0, Mz + 0.017, (Mz + 0.022) + t * ((Ez - 0.012) - (Mz + 0.022)))
     # detalhe 2027-01: borda irregular (ruido 1-2 cm, +-6 mm) e transicao difusa na bochecha/pescoco
-    zn = z + 0.006 * (2.0 * _vnoise(co, 0.016, 5) - 1.0) + 0.003 * (2.0 * _vnoise(co, 0.007, 6) - 1.0)
-    up = _smooth(zb + 0.006, zb - 0.009, zn)
+    zn = z + 0.008 * (2.0 * _vnoise(co, 0.016, 5) - 1.0) + 0.003 * (2.0 * _vnoise(co, 0.007, 6) - 1.0)
+    up = _smooth(zb + 0.010, zb - 0.014, zn)                      # linha da bochecha esfumada (~2,4 cm)
     low = _smooth(cz - 0.045, cz - 0.010, zn)                     # barba desce ~2,5-4 cm no pescoco, esfumada
     beard = up * low * front * (1.0 - lips) * head * (1.0 - ear) * _smooth(ear_x - 0.004, ear_x - 0.016, ax)
 
@@ -1112,7 +1114,7 @@ def _shirt_folds(shirt, rig, body):
     gi = ng.nodes.new("NodeGroupInput")
     go = ng.nodes.new("NodeGroupOutput")
     sub = ng.nodes.new("GeometryNodeSubdivideMesh")
-    sub.inputs["Level"].default_value = 2      # detalhe 2027-01: 1,65 cm -> 4 mm (+ subsurf do MPFB = 2 mm)
+    sub.inputs["Level"].default_value = int(os.environ.get("ACENO_SUBDIV", 2))      # detalhe 2027-01: 1,65 cm -> 4 mm (+ subsurf do MPFB = 2 mm)
     ng.links.new(gi.outputs[0], sub.inputs["Mesh"])
 
     def named(name):
